@@ -19,6 +19,10 @@ jobs:
       - run: npm run app:build -- -- --locked
       - name: Install it and try it
         run: |
+          # GitHub runs this as an administrator, where WebView2 may not take its test port from the environment. This throwaway computer can be told directly.
+          $key = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+          New-Item -Path $key -Force | Out-Null
+          Set-ItemProperty -Path $key -Name 'latex-enhanced.exe' -Value '--remote-debugging-port=9345'
           $setup = Get-ChildItem src-tauri/target/release/bundle/nsis/*-setup.exe
           Start-Process $setup.FullName -ArgumentList '/S' -Wait
           node tools/smoke.mjs "$env:LOCALAPPDATA/Latex-enhanced/latex-enhanced.exe"
