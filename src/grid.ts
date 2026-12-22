@@ -106,6 +106,56 @@ export function fill(s: string, r: number, c: number, data: string[][]): string 
   });
   return s;
 }
+/** Gives every row all its cells, so that nothing is lost when they move. */
+function pad(s: string): string {
+  const g = readGrid(s);
+  if (!g) return s;
+  for (const r of [...g.rows].reverse()) { const n = g.cols.length - r.cells.length, to = r.cells.at(-1)!.to; if (n > 0) s = cut(s, to, to, " &".repeat(n) + (s[to] === " " ? "" : " ")); }
+  return s;
+}
+const read = (s: string): string[][] => readGrid(s)?.rows.map((r) => r.cells.map((c) => s.slice(c.from, c.to))) ?? [];
+const shift = <T>(x: T[], from: number, to: number): T[] => { const y = [...x]; y.splice(to, 0, ...y.splice(from, 1)); return y; };
+function rewrite(s: string, want: string[][]): string {
+  const have = read(s);
+  want.forEach((r, i) => r.forEach((t, j) => { if (have[i]?.[j] !== t) s = setCell(s, i, j, t); }));
+  return s;
+}
+/** Moves what is in the rows; the rules between them stay where they are. */
+export function moveRow(s: string, from: number, to: number): string { s = pad(s); return rewrite(s, shift(read(s), from, to)); }
+export function moveCol(s: string, from: number, to: number): string {
+  s = pad(s);
+  const g = readGrid(s);
+  if (!g) return s;
+  const specs = shift(g.cols.map((c) => s.slice(c.from, c.to)), from, to), want = read(s).map((r) => shift(r, from, to));
+  s = rewrite(s, want);
+  for (let i = g.cols.length - 1; i >= 0; i--) s = cut(s, g.cols[i].from, g.cols[i].to, specs[i]);
+  return s;
+}
+export function rowAbove(s: string, r: number): string {
+  if (r) return addRow(s, r - 1);
+  const g = readGrid(s);
+  return g ? cut(s, g.rows[0].cells[0].from, g.rows[0].cells[0].from, `${Array(g.cols.length).fill("").join(" & ")} \\\\\n${g.indent}`) : s;
+}
+export const colLeft = (s: string, c: number): string => { const n = readGrid(s)?.cols.length ?? 0, t = addCol(s, c); return n ? moveCol(t, c + 1, c) : s; };
+/** A line under the first row, which makes it a heading. */
+export function setHead(s: string, on: boolean): string {
+  const g = readGrid(s);
+  if (!g || g.head === on || g.rows.length < 2) return s;
+  const end = g.rows[0].end;
+  if (on) return cut(s, end, end, `\n${g.indent}\\${/\\hline/.test(s) && !/\\toprule/.test(s) ? "hline" : "midrule"}`);
+  const m = /\s*\\(midrule|hline)\b(\[[^\]]*\])?/.exec(s.slice(end));
+  return m ? cut(s, end + m.index, end + m.index + m[0].length) : s;
+}
+export function clear(s: string, a: { r: number; c: number }, b: { r: number; c: number }): string {
+  for (let r = a.r; r <= b.r; r++) for (let c = a.c; c <= b.c; c++) s = setCell(s, r, c, "");
+  return s;
+}
+/** A new table holding these cells. */
+export function tableOf(data: string[][], al: string[]): string {
+  let s = fill(blankTable(Math.max(2, data.length), data[0].length), 0, 0, data);
+  al.forEach((a, c) => { s = align(s, c, a as "l"); });
+  return s;
+}
 export function blankTable(rows: number, cols: number): string {
   const line = `    ${Array(cols).fill("").join(" & ")} \\\\`;
   return `\\begin{table}\n  \\centering\n  \\caption{}\n  \\begin{tabular}{${"l".repeat(cols)}}\n    \\toprule\n${line}\n    \\midrule\n${Array(Math.max(1, rows - 1)).fill(line).join("\n")}\n    \\bottomrule\n  \\end{tabular}\n\\end{table}`;

@@ -15,6 +15,8 @@ export interface Host {
   src(): string;
   /** Puts the element's new source in the paper, with any packages it now needs. */
   put(next: string, event?: string, packages?: string[]): void;
+  /** Where the element is in the paper. */
+  at(): number;
   doc(): Doc; undo(): void; redo(): void;
   /** Back to the text, after the element. */
   done(): void;
@@ -91,7 +93,7 @@ export interface PieceOptions {
   trim?: boolean;
   label: string; words?: boolean; ghost?: string; keys?: KeyBinding[]; cls?: string;
   /** Given pasted text first. True if it dealt with it. */
-  paste?(t: string): boolean;
+  paste?(t: string, html: string): boolean;
   change?(v: EditorView): void;
 }
 export class Piece {
@@ -110,7 +112,7 @@ export class Piece {
             const t = (e.clipboardData?.getData("text/plain") ?? "").replace(/[\ue000-\ue003]/g, "").replace(/\r\n?/g, "\n");
             if (!t) return false;
             e.preventDefault();
-            if (o.paste?.(t)) return true;
+            if (o.paste?.(t, e.clipboardData?.getData("text/html") ?? "")) return true;
             v.dispatch(v.state.replaceSelection(o.words ? safe(t.trim().replace(/\s*\n\s*/g, " ")) : t), { userEvent: "input.paste", scrollIntoView: true });
             return true;
           },

@@ -2,7 +2,7 @@
 import { el } from "./render";
 
 export interface Choice { group?: string; nodes: () => Node[]; name: string; cls?: string; on?: boolean; run: () => void; /** Picks it alongside others instead of finishing. */ add?: () => void; /** What Enter does, if not the same as a click. */ enter?: () => void }
-export interface Asks { label: string; items: (q: string) => Choice[]; foot?: string; tiles?: boolean; /** No search box: something else drives the list. */ driven?: boolean }
+export interface Asks { label: string; items: (q: string) => Choice[]; foot?: string; tiles?: boolean; /** No search box: something else drives the list. */ driven?: boolean; cls?: string; /** Which to start on when nothing has been typed or picked. */ first?: () => number; /** Called with the rows each time they change. */ filled?: (list: HTMLElement, rows: HTMLElement[]) => void; marked?: (k: number) => void }
 let n = 0;
 export class Chooser {
   readonly dom = el("div", "chooser");
@@ -17,6 +17,7 @@ export class Chooser {
     for (const [k, v] of Object.entries({ role: "combobox", "aria-expanded": "true", "aria-controls": this.id, "aria-autocomplete": "list", "aria-label": o.label, spellcheck: "false", autocomplete: "off" })) this.input.setAttribute(k, v);
     this.list.id = this.id; this.list.setAttribute("role", "listbox"); this.list.setAttribute("aria-label", o.label);
     if (o.tiles) this.list.classList.add("tiles");
+    if (o.cls) this.list.classList.add(o.cls);
     this.foot.textContent = o.foot ?? "";
     this.dom.append(...(o.driven ? [] : [this.input]), this.list, this.foot);
     this.input.oninput = () => this.fill();
@@ -50,13 +51,15 @@ export class Chooser {
       this.list.append(r);
     });
     if (!this.shown.length) this.list.append(el("div", "none", "Nothing matches"));
-    this.mark(keep ? Math.min(this.at, Math.max(0, this.shown.length - 1)) : Math.max(0, q ? 0 : this.shown.findIndex((c) => c.on)));
+    this.o.filled?.(this.list, [...this.list.querySelectorAll<HTMLElement>(".c-row")]);
+    this.mark(keep ? Math.min(this.at, Math.max(0, this.shown.length - 1)) : Math.max(0, q ? 0 : this.shown.some((c) => c.on) ? this.shown.findIndex((c) => c.on) : (this.o.first?.() ?? 0)));
   }
   mark(k: number, scroll = true) {
     this.at = k;
     const rows = this.list.querySelectorAll<HTMLElement>(".c-row");
     rows.forEach((r, i) => r.setAttribute("aria-selected", String(i === k)));
     this.input.setAttribute("aria-activedescendant", rows.length ? `${this.id}-${k}` : "");
+    this.o.marked?.(k);
     const r = rows[k];
     if (!scroll || !r) return;
     // Scrolls the list only, never the page behind it.

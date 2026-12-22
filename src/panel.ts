@@ -7,7 +7,8 @@ import { shortNames, yearOf } from "./bib";
 import { RefCard } from "./refcard";
 import { el, math, statusOf } from "./render";
 import { need } from "./elements";
-import { GraphForm, MathForm, NoteForm, PictureForm, readPicture, RefForm, shell, TableForm, type Form } from "./forms";
+import { GraphForm, MathForm, NoteForm, PictureForm, readPicture, RefForm, shell, type Form } from "./forms";
+import { TableForm } from "./tableform";
 import { readGrid } from "./grid";
 import { tokens, type Host } from "./piece";
 import { readPlot, type Change } from "./plot";
@@ -148,6 +149,7 @@ export class Panel {
     if (!this.fits(s)) return null;
     const text = () => this.main.state.doc.toString(), session = () => this.main.state.field(model).session ?? s;
     const host: Host = {
+      at: () => session().from,
       src: () => this.main.state.sliceDoc(session().from, session().to), doc: () => this.main.state.field(model).doc,
       put: (next, event = "input", packages = []) => {
         const at = session().from, src = host.src(), n = need(text(), host.doc(), packages);

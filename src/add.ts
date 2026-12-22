@@ -7,10 +7,11 @@ import { Chooser, fits, type Choice } from "./chooser";
 import { cleanDoi, learn, lookup, type Work } from "./crossref";
 import { insert, model } from "./editor";
 import { asEntry, citeCommand, defineStatement, entrySource, has, keyFor, need, refSource, statements } from "./elements";
-import { targetList } from "./forms";
-import { blankTable } from "./grid";
+import { targetList } from "./reflist";
+import { blankTable, tableOf } from "./grid";
 import { picture, type Picture } from "./images";
 import { wrapAt } from "./parse";
+import { aligns, readTable } from "./paste";
 import { blankGraph, type Change } from "./plot";
 import { el, richText } from "./render";
 
@@ -42,7 +43,7 @@ const ghost = ViewPlugin.fromClass(class {
   }
 }, { decorations: (p) => p.deco });
 
-let adder: Adder | null = null;
+let adder: Adder | null = null, bare = false;
 const key = (k: string) => ({ key: k, run: () => adder?.key(k) ?? false });
 export const adding = [
   Prec.highest(keymap.of(["ArrowDown", "ArrowUp", "Enter", "Tab", "Escape"].map(key))), ghost,
@@ -50,8 +51,12 @@ export const adding = [
   EditorView.domEventHandlers({
     drop(e, view) { const f = [...(e.dataTransfer?.files ?? [])].find((x) => /^image\/|pdf$/.test(x.type)); if (!f || !adder) return false; e.preventDefault(); const at = view.posAtCoords({ x: e.clientX, y: e.clientY }); if (at !== null) view.dispatch({ selection: { anchor: at } }); void adder.keep(f); return true; },
     paste(e) { const f = [...(e.clipboardData?.files ?? [])].find((x) => /^image\//.test(x.type)); if (!f || !adder || e.clipboardData?.getData("text/plain")) return false; e.preventDefault(); void adder.keep(f); return true; },
+    keydown(e) { bare = e.shiftKey; return false; },
   }),
+  // A table copied from somewhere else arrives as a table. With Shift held, as its words.
+  Prec.high(EditorView.domEventHandlers({ paste(e) { if (bare || !adder || !e.clipboardData || !adder.table(e.clipboardData.getData("text/html"), e.clipboardData.getData("text/plain"))) return false; e.preventDefault(); return true; } })),
 ];
+const writable = (state: EditorState, at: number) => { const d = state.field(model).doc, l = state.doc.lineAt(at); return at >= d.bodyFrom && at <= d.bodyTo && !d.lines.some((x) => x.pos === l.from && x.cls === "l-code") && ![...d.objs, ...d.code, ...d.comments].some((o) => o.from < at && at < o.to) && !wrapAt(d, at); };
 /** Where typing / means “add something”: ordinary text, at the start of a word. */
 function canAdd(state: EditorState, at: number): { inline: boolean } | null {
   const d = state.field(model).doc, before = state.sliceDoc(Math.max(0, at - 1), at), l = state.doc.lineAt(at);
@@ -174,7 +179,7 @@ export class Adder {
       { group: W, name: "Numbered list", also: "enumerate steps", face: face("1. 2."), run: () => this.put("\\begin{enumerate}\n  \\item \n\\end{enumerate}", true, { caret: 26 }) },
       { group: W, name: "Quotation", also: "quote block", face: face("“", "big"), run: () => env("quote") },
       { group: S, name: "Equation", also: "maths math formula display align", face: face("∑", "big"), run: () => this.put("\\begin{equation}\n  x = y\n\\end{equation}", true) },
-      { group: S, name: "Table", also: "grid cells tabular rows", face: draw("M5 6.5h18M5 11h18M5 21.5h18M5 16.2h18M12 11v10.5"), hint: "or /table 4 × 3", args: true, run: (a) => { const m = /(\d+)\s*(?:[x×*,]|by)?\s*(\d+)?/i.exec(a); this.put(blankTable(Math.min(60, Number(m?.[1] ?? 4)), Math.max(1, Math.min(12, Number(m?.[2] ?? 3)))), true, { packages: ["booktabs"] }); } },
+      { group: S, name: "Table", also: "grid cells tabular rows", face: draw("M5 6.5h18M5 11h18M5 21.5h18M5 16.2h18M12 11v10.5"), hint: "or /table 4 × 3", args: true, run: (a) => { const m = /(\d+)\s*(?:[x×*,]|by)?\s*(\d+)?/i.exec(a); if (!m) { this.pickSize(); return; } this.put(blankTable(Math.min(60, Number(m?.[1] ?? 4)), Math.max(1, Math.min(12, Number(m?.[2] ?? 3)))), true, { packages: ["booktabs"] }); } },
       { group: S, name: "Picture", also: "figure image photo png pdf includegraphics", face: draw("M5 6h18v16H5zM5 18l5.5-5 4.5 4.5 3-2.5 5 4M17.5 10.5h.01"), args: true, run: (a) => this.pickPicture(this.caret, "", (n) => this.figure(n), a) },
       { group: S, name: "Graph", also: "plot chart figure pgfplots line data", face: draw("M6 5v17h17M9 18c4 0 5-9 13-10"), run: () => this.put(blankGraph, true, { packages: ["pgfplots"] }) },
       { group: S, name: "Code", also: "verbatim listing program", face: face("{ }", "mono"), run: () => env("verbatim") },
@@ -187,6 +192,33 @@ export class Adder {
       { group: T, name: "Proof", also: "qed theorem statement", face: face("∎"), run: () => env("proof", [], ["amsthm"]) },
     ];
   }
+  /** Puts in a table that was copied elsewhere. False if it isn't one, or can't go here. */
+  table(html: string, text: string, sure = false): boolean {
+    const st = this.view.state;
+    if (!sure && (/\\begin\{/.test(text) || (!/<table/i.test(html) && !/\t|^\s*\|?\s*:?-{2,}/m.test(text)) || !writable(st, st.selection.main.head))) return false;
+    const data = readTable(html, text);
+    if (!data || data[0].length < 2 || data.length < 2) return false;
+    this.put(tableOf(data, aligns(data)), true, { packages: ["booktabs"] });
+    if (!sure) this.shop.say("Pasted as a table. Ctrl+Shift+V pastes just its words");
+    return true;
+  }
+  private pickSize() {
+    const big = el("span"), grid = el("div", "sizes"), foot = el("p", "c-foot", "Or paste a table here, from a spreadsheet, Word or a web page"), dom = el("div", "sizer", el("p", "lead", big, el("span", "p-hint", "rows × columns")), grid, foot);
+    let rows = 4, cols = 3;
+    const done = () => { this.close(true); this.put(blankTable(rows, cols), true, { packages: ["booktabs"] }); };
+    const cells = Array.from({ length: 64 }, (_, i) => { const b = el("button"), r = Math.floor(i / 8) + 1, c = (i % 8) + 1; b.type = "button"; b.tabIndex = -1; b.setAttribute("aria-label", `${r} × ${c}`); b.onpointermove = () => { if (rows !== r || cols !== c) { rows = r; cols = c; show(); } }; b.onclick = () => { rows = r; cols = c; done(); }; return b; });
+    const show = () => { big.textContent = `${rows} × ${cols}`; cells.forEach((b, i) => { const r = Math.floor(i / 8), c = i % 8; b.classList.toggle("lit", r < rows && c < cols); b.classList.toggle("top", !r && c < cols); }); };
+    grid.append(...cells); show();
+    dom.tabIndex = 0; dom.setAttribute("role", "application"); dom.setAttribute("aria-label", "Size of the table. Arrow keys change it, Enter adds it."); big.setAttribute("aria-live", "polite");
+    dom.onkeydown = (e) => {
+      const by = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }[e.key];
+      if (by) { rows = Math.max(1, Math.min(8, rows + by[0])); cols = Math.max(1, Math.min(8, cols + by[1])); show(); } else if (e.key === "Enter") done(); else return;
+      e.preventDefault();
+    };
+    dom.onpaste = (e) => { e.preventDefault(); const h = e.clipboardData?.getData("text/html") ?? "", t = e.clipboardData?.getData("text/plain") ?? "", d = readTable(h, t); if (d && d.length > 1 && d[0].length > 1) { this.close(true); this.table(h, t, true); } else { foot.textContent = "That isn’t a table this can read. Copy the cells themselves and try again."; foot.classList.add("bad"); } };
+    this.show("New table", dom, this.caret);
+    dom.focus({ preventScroll: true });
+  }
   private figure(name: string) { this.put(`\\begin{figure}\n  \\centering\n  \\includegraphics[width=0.8\\linewidth]{${name}}\n  \\caption{}\n\\end{figure}`, true, { packages: ["graphicx"] }); }
   async keep(f: File) {
     if (!this.shop.keep) { this.shop.say("Open the paper’s folder first, so the picture has somewhere to go.", true); return; }
@@ -197,13 +229,13 @@ export class Adder {
   private ask(label: string, c: Chooser, anchor: () => DOMRect | null, q: string, wide = false) { c.input.value = q; if (q) c.fill(); this.show(label, c.dom, anchor, wide); c.input.focus({ preventScroll: true }); c.mark(c.at); }
 
   pickTarget(q = "") {
-    const c = targetList({ doc: () => this.doc }, () => this.text(), () => [], (t) => {
+    const c = targetList({ doc: () => this.doc, text: () => this.text(), here: () => this.view.state.selection.main.head, now: () => [], done: (t) => {
       const head = this.view.state.selection.main.head, before = this.view.state.sliceDoc(Math.max(this.view.state.doc.lineAt(head).from, head - 60), head), label = t.label ?? t.fresh!.label;
       const r = refSource(t, label, before, has(this.text(), this.doc, "cleveref"));
       this.close(true);
       this.put(r.insert, false, { open: false, back: r.cut, extra: t.fresh ? [{ from: t.fresh.at, to: t.fresh.at, insert: `\\label{${label}}` }] : [] });
-    });
-    this.ask("Point to something in the paper", c, this.caret, q);
+    } });
+    this.ask("Point to something in the paper", c, this.caret, q, true);
   }
 
   pickPicture(anchor: () => DOMRect | null, now: string, done: (name: string) => void, q = "") {

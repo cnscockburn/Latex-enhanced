@@ -38,6 +38,8 @@ export interface Place {
   /** .tex files at the top of the folder. */
   tex(): Promise<string[]>;
   pictures(): Promise<string[]>;
+  /** Every .tex file, in folders too. */
+  sources?(): Promise<string[]>;
   add?(path: string, b: Bytes): Promise<boolean>;
   dir?: DirHandle;
 }
@@ -49,18 +51,19 @@ export function inFolder(dir: DirHandle): Place {
     try { let d = dir; for (const n of names) d = await d.getDirectoryHandle(n); return await d.getFileHandle(last); }
     catch (e) { if (["NotFoundError", "TypeMismatchError", "TypeError"].includes((e as Error).name)) return null; throw e; }
   };
+  const within = async (kind: RegExp) => {
+    const out: string[] = [];
+    const walk = async (d: DirHandle, at: string, deep: number) => { for await (const h of d.values()) { if (SKIP.test(h.name) || out.length > 600) continue; if (h.kind === "directory") { if (deep) await walk(h, `${at}${h.name}/`, deep - 1); } else if (kind.test(h.name)) out.push(at + h.name); } };
+    await walk(dir, "", 4);
+    return out.sort();
+  };
   return {
     name: dir.name, dir,
     async read(path) { const f = await (await at(path))?.getFile(); if (!f) return null; seen.set(path, f.lastModified); return bytesOf(f); },
     async write(path, b) { const h = await at(path); if (!h) throw new Error(`${path} is no longer in the folder`); const w = await h.createWritable(); await w.write(b); await w.close(); seen.set(path, (await h.getFile()).lastModified); },
     async stale(path) { const f = await (await at(path))?.getFile(); return !!f && seen.has(path) && f.lastModified !== seen.get(path); },
     async tex() { const out: string[] = []; for await (const h of dir.values()) if (h.kind === "file" && h.name.toLowerCase().endsWith(".tex")) out.push(h.name); return out.sort(); },
-    async pictures() {
-      const out: string[] = [];
-      const walk = async (d: DirHandle, at: string, deep: number) => { for await (const h of d.values()) { if (SKIP.test(h.name) || out.length > 600) continue; if (h.kind === "directory") { if (deep) await walk(h, `${at}${h.name}/`, deep - 1); } else if (PICTURE.test(h.name)) out.push(at + h.name); } };
-      await walk(dir, "", 4);
-      return out.sort();
-    },
+    pictures: () => within(PICTURE), sources: () => within(/\.tex$/i),
     async add(path, b) {
       if (await at(path)) return false;
       const names = path.split("/"), last = names.pop()!;
@@ -79,7 +82,8 @@ export async function askFolder(near?: FileHandle | null): Promise<Place | null>
     i.type = "file"; i.webkitdirectory = true;
     i.onchange = () => {
       const files = new Map([...(i.files ?? [])].map((f) => [f.webkitRelativePath.split("/").slice(1).join("/"), f]));
-      done({ name: i.files?.[0]?.webkitRelativePath.split("/")[0] ?? "", read: async (p) => { const f = files.get(p); return f ? bytesOf(f) : null; }, stale: async () => false, tex: async () => [...files.keys()].filter((p) => /^[^/]+\.tex$/i.test(p)).sort(), pictures: async () => [...files.keys()].filter((p) => PICTURE.test(p) && !p.split("/").some((x) => SKIP.test(x))).sort() });
+      const within = (kind: RegExp) => async () => [...files.keys()].filter((p) => kind.test(p) && !p.split("/").some((x) => SKIP.test(x))).sort();
+      done({ name: i.files?.[0]?.webkitRelativePath.split("/")[0] ?? "", read: async (p) => { const f = files.get(p); return f ? bytesOf(f) : null; }, stale: async () => false, tex: async () => [...files.keys()].filter((p) => /^[^/]+\.tex$/i.test(p)).sort(), pictures: within(PICTURE), sources: within(/\.tex$/i) });
     };
     i.oncancel = () => done(null);
     i.click();

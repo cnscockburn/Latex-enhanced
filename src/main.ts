@@ -10,14 +10,19 @@ import "./temml.css";
 import "./style.css";
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
+import { undo } from "@codemirror/commands";
 import { Adder, adding } from "./add";
 import { closePanel, currentRegion, extensions, fileAt, model, onFocusPanel, quietly, style } from "./editor";
 import { askFolder, download, encode, open, recents, remember, reopen, save, type Opened, type Place, type Recent } from "./file";
 import { gallery, keepPicture, prepare, setFolder } from "./images";
-import { assemble, takeApart, type Part } from "./project";
-import { regionAt } from "./parse";
+import { assemble, MARKS, takeApart, type Part } from "./project";
+import { OUT, regionAt } from "./parse";
 import { Palette, type Item } from "./palette";
-import { PaperMap } from "./map";
+import { PaperMap, type Scene } from "./map";
+import { survey } from "./survey";
+import { add, headingAt, linked, move, nameFor, pathFor, placeOf, split, supply, takeOut, type Spot } from "./arrange";
+import { slug, unique } from "./elements";
+import type { Change } from "./plot";
 import { Panel } from "./panel";
 import { el, paintRefs, richText, tightenRoots } from "./render";
 import { checkAll, onChecked } from "./crossref";
@@ -42,9 +47,9 @@ const set = (s: Partial<typeof defaults>) => { settings = { ...settings, ...s };
 dark.addEventListener("change", applySettings);
 
 // --- the paper and its files ---
-interface Open { root: string; place: Place | null; handle: Opened["handle"]; parts: Map<string, Part>; missing: string[] }
+interface Open { root: string; place: Place | null; handle: Opened["handle"]; parts: Map<string, Part>; missing: string[]; /** Files taken out of the paper, as they were. */ gone: Map<string, string>; /** Files in the folder that it doesn't use. */ loose: string[] }
 const plain = { bom: false, crlf: false };
-let paper: Open = { root: "pendulum.tex", place: null, handle: null, parts: new Map(), missing: [] };
+let paper: Open = { root: "pendulum.tex", place: null, handle: null, parts: new Map(), missing: [], gone: new Map(), loose: [] };
 let savedDoc = "", dirty = false, hush = 0;
 function say(t: string, bad = false) {
   note.textContent = t; note.classList.toggle("bad", bad); note.classList.toggle("on", !!t);
@@ -60,12 +65,16 @@ function markDirty() {
   if (now !== dirty) showDirty(now);
   if (note.classList.contains("bad")) say("");
 }
-const changed = () => [...takeApart(paper.root, view.state.doc.toString())].filter(([p, t]) => paper.parts.get(p)?.text !== t);
+/** Every file to save. One taken out of the paper keeps the changes you made to it first. */
+function changed(): [string, string][] {
+  const all = takeApart(paper.root, view.state.doc.toString()), gone = [...paper.gone].filter(([p, t]) => !all.has(p) && (paper.parts.has(p) || t.trim().includes("\n")));
+  return [...all, ...gone].filter(([p, t]) => paper.parts.get(p)?.text !== t);
+}
 const leave = () => !dirty || confirm(`Leave ${paper.root} without saving your changes?`);
 
 async function load(root: string, bytes: Uint8Array, place: Place | null, handle: Opened["handle"] = null) {
   const p = await assemble(root, bytes, place);
-  paper = { root, place, handle, parts: p.parts, missing: p.missing };
+  paper = { root, place, handle, parts: p.parts, missing: p.missing, gone: new Map(), loose: [] };
   savedDoc = p.doc; touched = false; pinned = null; outlineKey = "";
   setFolder(place, root);
   const state = EditorState.create({ doc: p.doc, extensions: all });
@@ -137,14 +146,17 @@ async function saveFile(as = false) {
       if (stale.length && !confirm(`${stale.join(", ")} changed outside this editor since you opened it. Replace those changes with yours?`)) return;
       for (const [p, text] of list) {
         const b = encode(text, format(p));
-        if (place.write) await place.write(p, b); else download(b, p);
+        if (!place.write) download(b, p);
+        else if (paper.parts.has(p) || !place.add) await place.write(p, b);
+        else if (!(await place.add(p, b))) throw new Error(`there is already a file called ${p}. Rename that one, then save again`);
         paper.parts.set(p, { text, format: format(p) });
       }
     }
     savedDoc = view.state.doc.toString();
     showDirty(false);
-    say(list.length > 1 ? `Saved ${list.length} files` : "Saved");
-  } catch (e) { say(`Not saved: ${(e as Error).message}`, true); }
+    const done = list.length > 1 ? `Saved ${list.length} files` : "Saved";
+    say(done); map.again(done);
+  } catch (e) { const no = `Not saved: ${(e as Error).message}`; say(no, true); map.again(no); }
 }
 addEventListener("beforeunload", (e) => { if (dirty) e.preventDefault(); });
 
@@ -265,7 +277,7 @@ function commands(): Item[] {
     { group: "Style", name: "Bold", hint: "Ctrl B", run: () => { style("textbf")(view); } },
     { group: "Style", name: "Emphasis", hint: "Ctrl I", run: () => { style("emph")(view); } },
     ...(doc.cited.some((k) => doc.bib.get(k)?.entry) ? [{ group: "References", name: "Check every DOI with Crossref", run: () => { toRefs(); void checkAll(doc.cited.flatMap((k) => doc.bib.get(k)?.entry ?? [])); } }] : []),
-    ...(doc.files.length + doc.tails.length ? [{ group: "Paper", name: "See the paper’s files", run: showMap }] : []),
+    { group: "Paper", name: "See and arrange the paper’s parts", run: showMap },
     ...fileCommands(),
     ...doc.files.map((f): Item => ({ group: "Files", name: f.path, deep: true, run: () => goTo(f.path, f.open) })),
     ...(["auto", "light", "dark"] as const).filter((t) => t !== settings.theme).map((t) => look(t === "auto" ? "Match system theme" : `${t === "light" ? "Light" : "Dark"} theme`, { theme: t })),
@@ -287,18 +299,82 @@ function fileNow(): string {
 }
 const others = async (): Promise<Item[]> => (await recents()).filter((r) => !(r.root === paper.root && r.dir.name === paper.place?.name)).map((r) => ({ group: "Recent", name: `${r.dir.name} / ${r.root}`, run: () => void attempt(() => openRecent(r)) }));
 const map = new PaperMap(() => view.focus());
-function showMap() {
-  const { doc } = view.state.field(model);
-  map.show({
-    doc, text: view.state.doc.toString(), root: paper.root, name: paper.place?.name ?? paper.root, missing: paper.missing, now: fileNow(), edited: new Set(dirty ? changed().map(([p]) => p) : []),
-    go: (x) => { if (x.kind === "bib") toRefs(); else if (x.kind === "setup") { const o = doc.objs.find((q) => q.kind === "preamble"); if (o) scrollTo(0, 0); } else goTo(x.path, x.at); },
-    actions: [{ name: "Save", hint: "Ctrl+S", run: () => void saveFile() }, { name: "Open another paper", run: () => void opening() }],
-  });
+const inPaper = () => new Set(takeApart(paper.root, view.state.doc.toString()).keys());
+function scene(): Scene {
+  const { doc } = view.state.field(model), text = view.state.doc.toString(), have = inPaper(), missing = paper.missing.filter((p) => !have.has(p)), { sheets } = survey(text, doc, paper.root, missing);
+  const taken = () => new Set([...have, ...paper.loose, ...paper.gone.keys(), ...paper.parts.keys()]);
+  /** Makes a change to the files as one step, so one undo takes it all back. */
+  const apply = (c: Change[] | string | null, said: string) => {
+    if (typeof c === "string") { map.again(c); return false; }
+    if (!c) return false;
+    view.dispatch({ changes: c, filter: false, userEvent: "arrange" }); map.again(said, true);
+    return true;
+  };
+  const title = (i: number) => sheets[i].title.replace(/\\[a-z]+|[\\{}$]/gi, "") || sheets[i].path;
+  const label = (t: string) => unique(`sec:${slug(t)}`, doc.labels), safeTitle = (t: string) => t.replace(/(?<!\\)([%#&_])/g, "\\$1");
+  return {
+    doc, text, root: paper.root, name: paper.place?.name ?? paper.root, missing, now: fileNow(), fresh: new Set(paper.place ? [...have].filter((p) => !paper.parts.has(p)) : []), edited: new Set(dirty ? changed().map(([p]) => p) : []),
+    loose: [...new Set([...paper.loose, ...paper.gone.keys()])].filter((p) => !have.has(p)).sort(),
+    files: paper.place ? true : { name: "Choose the paper’s folder to use other files", run: () => void attempt(findFolder) },
+    go: (x) => { if (x.kind === "bib") toRefs(); else if (x.kind === "setup") scrollTo(0, 0); else if (x.region) jump(x.region); else goTo(x.path, x.at); },
+    goAt: (at) => { touched = true; view.focus(); view.dispatch({ selection: { anchor: at }, effects: EditorView.scrollIntoView(at, { y: "center" }) }); },
+    actions: [{ name: "Save", hint: "Ctrl+S", stay: true, run: () => void saveFile() }, { name: "Open another paper", run: () => void opening() }],
+    move: (i, spot) => { apply(move(text, doc, sheets, i, spot), `Moved ${title(i)}`); },
+    suggest: (t) => nameFor(t, paper.root, sheets, taken()).arg,
+    create(t, file, spot) {
+      const at = placeOf(text, doc, sheets, spot, file === null), heading = `\\${headingAt(text, doc, sheets, spot)}{${safeTitle(t)}}\\label{${label(t)}}\n`;
+      if (at === null) return "A section can’t go here";
+      if (file === null) { if (apply(add(text, at, `${heading}\n`, true), `Added ${t}`)) map.added(paper.root, safeTitle(t)); return null; }
+      const to = pathFor(file, paper.root);
+      if (!to) return "Use letters, numbers and dashes in the file name";
+      if (taken().has(to.path)) return `There is already a file called ${to.path}`;
+      if (apply(add(text, at, linked(to.arg, to.path, `${heading}\n`)), `Added ${t}. Its file is made when you save.`)) map.added(to.path, safeTitle(t));
+      return null;
+    },
+    link: (path, spot) => void bring(path, null, spot),
+    drop: (files, spot) => void (async () => { for (const f of files) { if (!/\.tex$/i.test(f.name)) { map.again(`${f.name} isn’t a .tex file. Drop pictures into the text instead.`); continue; } await bring(f.name, new Uint8Array(await f.arrayBuffer()), spot); } })(),
+    takeOut(i) {
+      const b = sheets[i].block, kept = b ? [...takeApart("", text.slice(b.from, b.to))].filter(([p]) => p) : [], name = title(i);
+      for (const [p, t] of kept) paper.gone.set(p, t);
+      apply(takeOut(sheets[i]), `Took out ${name}. Its file stays in the folder.`);
+    },
+    split(i) { const n = nameFor(sheets[i].title, paper.root, sheets, taken()); apply(split(text, sheets[i], n.arg, n.path), `Moved ${title(i)} to ${n.path}`); },
+    supply: (path) => { apply(supply(text, paper.root, path, "\n"), `Added ${path}. Its file is made when you save.`); },
+    undo: () => { undo(view); map.again(); },
+  };
 }
+/** Brings a file, and any it uses itself, into the paper. */
+async function bring(path: string, bytes: Uint8Array | null, spot: Spot) {
+  try {
+    const have = inPaper(), base = paper.root.includes("/") ? paper.root.slice(0, paper.root.lastIndexOf("/") + 1) : "", there = bytes ? await paper.place?.read(path) : null;
+    if (!paper.place) throw new Error("Choose the paper’s folder first, so its files can be saved together");
+    if (have.has(path)) throw new Error(`${path} is already in the paper`);
+    if (!path.startsWith(base) || !pathFor(path.slice(base.length), paper.root)) throw new Error(`Rename ${path} using letters, numbers and dashes to bring it in`);
+    if (there && bytes && new TextDecoder().decode(there) !== new TextDecoder().decode(bytes)) throw new Error(`The folder has a different file called ${path}. Rename one of them.`);
+    const arg = path.slice(base.length).replace(/\.tex$/i, ""), enc = new TextEncoder();
+    const p = await assemble(paper.root, enc.encode(`\\input{${arg}}\n`), { read: async (q) => { if (have.has(q)) return null; const g = paper.gone.get(q); return g !== undefined ? enc.encode(g) : q === path && bytes ? bytes : paper.place!.read(q); } });
+    const text = p.parts.get(path)?.text;
+    if (text === undefined) throw new Error(p.missing[0] ? `Couldn’t read ${p.missing[0]}` : `Couldn’t read ${path}`);
+    if (/^[^%\n]*\\begin\{document\}/m.test(text)) throw new Error(`${path} is a whole paper of its own, so it can’t go inside this one`);
+    for (const [q, part] of p.parts) if (q !== paper.root && !paper.gone.has(q) && !paper.parts.has(q) && !(q === path && bytes && !there)) paper.parts.set(q, part);
+    const now = view.state.doc.toString(), { doc } = view.state.field(model), { sheets } = survey(now, doc, paper.root, []), at = placeOf(now, doc, sheets, spot);
+    if (at === null) return;
+    await prepare(p.doc, doc.graphics);
+    view.dispatch({ changes: add(now, at, p.doc.slice(0, p.doc.lastIndexOf(OUT) + 1)), filter: false, userEvent: "arrange" });
+    map.again(`Added ${path}`, true);
+  } catch (e) { map.again((e as Error).message); }
+}
+/** Looks for files the paper could use. Whole papers are left out. */
+async function findLoose() {
+  const at = paper, all = (await at.place?.sources?.()) ?? [], have = inPaper(), out: string[] = [];
+  for (const p of all.filter((q) => !have.has(q) && !at.parts.has(q)).slice(0, 40)) { const b = await at.place!.read(p), t = b && new TextDecoder().decode(b); if (t !== null && !MARKS.test(t) && !/^[^%\n]*\\(begin\{document\}|documentclass)/m.test(t)) out.push(p); }
+  if (paper === at && out.join() !== at.loose.join()) { at.loose = out; map.again(); }
+}
+function showMap() { map.show(scene); void findLoose().catch(() => {}); }
 const opening = async () => palette.show("Open a paper", [...fileCommands().slice(2), ...(await others())]);
 async function paperMenu() {
   const { doc } = view.state.field(model);
-  if (doc.files.length + doc.tails.length) showMap();
+  if (doc.files.length + doc.tails.length || doc.regions.length > 2) showMap();
   else palette.show("Find an action", [...fileCommands(), ...(await others())], document.querySelector<HTMLElement>("#paper"));
 }
 function goTo(path: string, open: number) {

@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { survey, wordCount } from "../src/map";
+import { survey, wordCount } from "../src/survey";
 import { parse } from "../src/parse";
 import { assemble } from "../src/project";
 
