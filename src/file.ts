@@ -17,7 +17,7 @@ export function encode(text: string, f: Format): Uint8Array<ArrayBuffer> {
 interface FileHandle { kind: "file"; name: string; getFile(): Promise<File>; createWritable(): Promise<{ write(d: Uint8Array): Promise<void>; close(): Promise<void> }> }
 interface DirHandle {
   kind: "directory"; name: string;
-  getDirectoryHandle(n: string): Promise<DirHandle>; getFileHandle(n: string): Promise<FileHandle>;
+  getDirectoryHandle(n: string, o?: { create: boolean }): Promise<DirHandle>; getFileHandle(n: string, o?: { create: boolean }): Promise<FileHandle>;
   resolve(h: FileHandle): Promise<string[] | null>; values(): AsyncIterable<FileHandle | DirHandle>;
   requestPermission(o: { mode: "readwrite" }): Promise<string>;
 }
@@ -37,8 +37,11 @@ export interface Place {
   stale(path: string): Promise<boolean>;
   /** .tex files at the top of the folder. */
   tex(): Promise<string[]>;
+  pictures(): Promise<string[]>;
+  add?(path: string, b: Bytes): Promise<boolean>;
   dir?: DirHandle;
 }
+const PICTURE = /\.(pdf|png|jpe?g)$/i, SKIP = /^(\.|node_modules$|build$|dist$|out$|_minted)/i;
 export function inFolder(dir: DirHandle): Place {
   const seen = new Map<string, number>();
   const at = async (path: string): Promise<FileHandle | null> => {
@@ -52,6 +55,21 @@ export function inFolder(dir: DirHandle): Place {
     async write(path, b) { const h = await at(path); if (!h) throw new Error(`${path} is no longer in the folder`); const w = await h.createWritable(); await w.write(b); await w.close(); seen.set(path, (await h.getFile()).lastModified); },
     async stale(path) { const f = await (await at(path))?.getFile(); return !!f && seen.has(path) && f.lastModified !== seen.get(path); },
     async tex() { const out: string[] = []; for await (const h of dir.values()) if (h.kind === "file" && h.name.toLowerCase().endsWith(".tex")) out.push(h.name); return out.sort(); },
+    async pictures() {
+      const out: string[] = [];
+      const walk = async (d: DirHandle, at: string, deep: number) => { for await (const h of d.values()) { if (SKIP.test(h.name) || out.length > 600) continue; if (h.kind === "directory") { if (deep) await walk(h, `${at}${h.name}/`, deep - 1); } else if (PICTURE.test(h.name)) out.push(at + h.name); } };
+      await walk(dir, "", 4);
+      return out.sort();
+    },
+    async add(path, b) {
+      if (await at(path)) return false;
+      const names = path.split("/"), last = names.pop()!;
+      let d = dir;
+      for (const n of names) d = await d.getDirectoryHandle(n, { create: true });
+      const w = await (await d.getFileHandle(last, { create: true })).createWritable();
+      await w.write(b); await w.close();
+      return true;
+    },
   };
 }
 export async function askFolder(near?: FileHandle | null): Promise<Place | null> {
@@ -61,7 +79,7 @@ export async function askFolder(near?: FileHandle | null): Promise<Place | null>
     i.type = "file"; i.webkitdirectory = true;
     i.onchange = () => {
       const files = new Map([...(i.files ?? [])].map((f) => [f.webkitRelativePath.split("/").slice(1).join("/"), f]));
-      done({ name: i.files?.[0]?.webkitRelativePath.split("/")[0] ?? "", read: async (p) => { const f = files.get(p); return f ? bytesOf(f) : null; }, stale: async () => false, tex: async () => [...files.keys()].filter((p) => /^[^/]+\.tex$/i.test(p)).sort() });
+      done({ name: i.files?.[0]?.webkitRelativePath.split("/")[0] ?? "", read: async (p) => { const f = files.get(p); return f ? bytesOf(f) : null; }, stale: async () => false, tex: async () => [...files.keys()].filter((p) => /^[^/]+\.tex$/i.test(p)).sort(), pictures: async () => [...files.keys()].filter((p) => PICTURE.test(p) && !p.split("/").some((x) => SKIP.test(x))).sort() });
     };
     i.oncancel = () => done(null);
     i.click();

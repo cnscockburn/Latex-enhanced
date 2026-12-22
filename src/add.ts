@@ -1,0 +1,288 @@
+/** Adding things: the menu that opens when you type /, and the lists for choosing a reference, a target, a picture or a link. */
+import { Prec, Transaction, type EditorState } from "@codemirror/state";
+import { Decoration, EditorView, keymap, ViewPlugin, type DecorationSet, type ViewUpdate } from "@codemirror/view";
+import { reference, shortNames, yearOf } from "./bib";
+import { decode, encode } from "./bibtext";
+import { Chooser, fits, type Choice } from "./chooser";
+import { cleanDoi, learn, lookup, type Work } from "./crossref";
+import { insert, model } from "./editor";
+import { asEntry, citeCommand, defineStatement, entrySource, has, keyFor, need, refSource, statements } from "./elements";
+import { targetList } from "./forms";
+import { blankTable } from "./grid";
+import { picture, type Picture } from "./images";
+import { wrapAt } from "./parse";
+import { blankGraph, type Change } from "./plot";
+import { el, richText } from "./render";
+
+export interface Shop {
+  /** The paper's pictures, or null when only one file is open. */
+  pictures(): Promise<Picture[] | null>;
+  /** Copies a picture into the paper's folder and gives its name. Missing if the folder can't be written to. */
+  keep: ((f: File) => Promise<string>) | null;
+  findFolder(): void;
+  say(t: string, bad?: boolean): void;
+}
+interface Thing { group: string; name: string; also: string; face: () => Node; hint?: string; inline?: boolean; args?: boolean; run: (args: string) => void }
+
+const draw = (d: string) => () => { const t = el("template"); t.innerHTML = `<svg viewBox="0 0 28 28" width="28" height="28" aria-hidden="true"><path d="${d}"/></svg>`; return t.content.firstChild!; };
+const face = (t: string, cls = "") => () => el("span", cls, t);
+
+/** What to write on an empty line. */
+const ENVS: Record<string, string> = { quote: "Write the quotation", quotation: "Write the quotation", proof: "Write the proof", abstract: "Write the abstract", verbatim: "Paste or write the code" };
+let quiet = false;
+const ghost = ViewPlugin.fromClass(class {
+  deco: DecorationSet = Decoration.none;
+  constructor(v: EditorView) { this.deco = this.build(v); }
+  update(u: ViewUpdate) { this.deco = this.build(u.view); }
+  build(v: EditorView) {
+    const { head, empty } = v.state.selection.main, d = v.state.field(model).doc, l = v.state.doc.lineAt(head);
+    if (!v.hasFocus || quiet || !empty || l.text.trim() || l.from <= d.bodyFrom || l.from >= d.bodyTo || d.gaps.includes(l.from)) return Decoration.none;
+    const env = l.number > 1 ? /^\s*\\begin\{([^}]*)\}/.exec(v.state.doc.line(l.number - 1).text)?.[1] : undefined;
+    return Decoration.set(Decoration.line({ class: "ghost", attributes: { "data-ghost": env && env !== "document" ? ENVS[env] ?? `Write the ${env}` : "Write, or press / to add something" } }).range(l.from));
+  }
+}, { decorations: (p) => p.deco });
+
+let adder: Adder | null = null;
+const key = (k: string) => ({ key: k, run: () => adder?.key(k) ?? false });
+export const adding = [
+  Prec.highest(keymap.of(["ArrowDown", "ArrowUp", "Enter", "Tab", "Escape"].map(key))), ghost,
+  EditorView.updateListener.of((u) => adder?.update(u)),
+  EditorView.domEventHandlers({
+    drop(e, view) { const f = [...(e.dataTransfer?.files ?? [])].find((x) => /^image\/|pdf$/.test(x.type)); if (!f || !adder) return false; e.preventDefault(); const at = view.posAtCoords({ x: e.clientX, y: e.clientY }); if (at !== null) view.dispatch({ selection: { anchor: at } }); void adder.keep(f); return true; },
+    paste(e) { const f = [...(e.clipboardData?.files ?? [])].find((x) => /^image\//.test(x.type)); if (!f || !adder || e.clipboardData?.getData("text/plain")) return false; e.preventDefault(); void adder.keep(f); return true; },
+  }),
+];
+/** Where typing / means “add something”: ordinary text, at the start of a word. */
+function canAdd(state: EditorState, at: number): { inline: boolean } | null {
+  const d = state.field(model).doc, before = state.sliceDoc(Math.max(0, at - 1), at), l = state.doc.lineAt(at);
+  if (at < d.bodyFrom || at > d.bodyTo || (before && !/[\s~([]/.test(before))) return null;
+  if (d.lines.some((x) => x.pos === l.from && x.cls === "l-code") || [...d.objs, ...d.code, ...d.comments].some((o) => o.from < at && at < o.to)) return null;
+  return { inline: !!wrapAt(d, at) };
+}
+
+export class Adder {
+  private box = el("div", "pop");
+  private menu: Chooser | null = null;
+  /** Where the / is, while its menu is open. */
+  private slash: { from: number; inline: boolean } | null = null;
+  private anchor: () => DOMRect | null = () => null;
+  private closed: (() => void) | null = null;
+
+  constructor(private view: EditorView, private shop: Shop) {
+    adder = this;
+    this.box.hidden = true;
+    document.body.append(this.box);
+    this.box.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); this.close(true); } });
+    addEventListener("pointerdown", (e) => { if (!this.box.hidden && !this.box.contains(e.target as Node)) this.close(false); }, true);
+    for (const e of ["scroll", "resize"]) addEventListener(e, () => { if (!this.box.hidden) this.place(); }, { passive: true });
+  }
+  get open() { return !this.box.hidden; }
+  private text() { return this.view.state.doc.toString(); }
+  private get doc() { return this.view.state.field(model).doc; }
+
+  // --- the box ---
+  private show(label: string, dom: HTMLElement, anchor: () => DOMRect | null, wide = false) {
+    this.anchor = anchor;
+    this.box.replaceChildren(dom); this.box.setAttribute("role", "dialog"); this.box.setAttribute("aria-label", label);
+    this.box.classList.toggle("wide", wide); this.box.hidden = false;
+    this.place();
+  }
+  private place() {
+    const r = this.anchor();
+    if (!r) return;
+    const w = this.box.offsetWidth, below = innerHeight - r.bottom - 20, above = r.top - 20, up = below < 330 && above > below;
+    this.box.style.left = `${Math.max(12, Math.min(r.left - 14, document.documentElement.clientWidth - w - 12))}px`;
+    this.box.style.top = up ? "auto" : `${r.bottom + 8}px`; this.box.style.bottom = up ? `${innerHeight - r.top + 8}px` : "auto";
+    this.box.style.setProperty("--room", `${Math.max(180, Math.min(520, up ? above : below))}px`);
+  }
+  close(back: boolean) {
+    if (this.box.hidden) return;
+    this.box.hidden = true; this.box.replaceChildren(); this.menu = null; this.slash = null; quiet = false;
+    const f = this.closed; this.closed = null;
+    if (back) { if (f) f(); else this.view.focus(); }
+  }
+  private caret = () => { const p = this.view.state.selection.main.head, c = this.view.coordsAtPos(p); return c ? new DOMRect(c.left, c.top, 0, c.bottom - c.top) : null; };
+
+  // --- the / menu ---
+  update(u: ViewUpdate) {
+    const s = u.state.selection.main;
+    if (!this.slash) {
+      const t = u.transactions.find((x) => x.docChanged && x.isUserEvent("input"));
+      if (!t || !u.view.hasFocus || !s.empty || u.state.sliceDoc(s.head - 1, s.head) !== "/") return;
+      let typed = ""; t.changes.iterChanges((_a, _b, _c, _d, ins) => { typed += ins.toString(); });
+      const ok = typed.trim() === "/" ? canAdd(u.state, s.head - 1) : null;
+      if (!ok) return;
+      this.slash = { from: s.head - 1, inline: ok.inline }; quiet = true;
+      this.menu = new Chooser({ label: "Add to the paper", driven: true, items: () => this.matches() });
+      const at = this.slash;
+      queueMicrotask(() => { if (this.slash === at && this.menu) this.show("Add to the paper", this.menu.dom, () => { const c = this.view.coordsAtPos(at.from); return c ? new DOMRect(c.left, c.top, 0, c.bottom - c.top) : null; }); });
+      return;
+    }
+    if (u.docChanged) this.slash.from = u.changes.mapPos(this.slash.from, 1);
+    const q = this.query();
+    if (q === null || (u.focusChanged && !u.view.hasFocus)) { this.close(false); return; }
+    if (u.docChanged && this.menu) { this.menu.fill(q); if (!this.menu.count && /\s/.test(q)) this.close(false); else this.tell(); }
+  }
+  /** What has been typed after the /, or null once it is no longer a request. */
+  private query(): string | null {
+    const st = this.view.state, s = st.selection.main, a = this.slash!.from;
+    if (!s.empty || s.head <= a || st.sliceDoc(a, a + 1) !== "/" || st.doc.lineAt(a).number !== st.doc.lineAt(s.head).number) return null;
+    const q = st.sliceDoc(a + 1, s.head);
+    return /^\s|\s\s/.test(q) || q.length > 60 ? null : q;
+  }
+  private tell() { const c = this.menu?.current; if (c) queueMicrotask(() => { if (this.open) this.view.dispatch({ effects: EditorView.announce.of(c.name) }); }); }
+  key(k: string): boolean {
+    if (!this.slash || !this.menu || this.box.hidden) return false;
+    if (k === "Escape") { this.close(true); return true; }
+    const done = this.menu.key(k === "Tab" ? "Enter" : k);
+    if (this.menu && /Arrow/.test(k)) this.tell();
+    return done;
+  }
+  private matches(): Choice[] {
+    const q = this.slash ? this.query() ?? "" : "", at = this.slash?.from ?? 0, mid = !!this.view.state.sliceDoc(this.view.state.doc.lineAt(at).from, at).trim();
+    // In the middle of a sentence, what goes in sentences comes first.
+    const list = this.things().filter((t) => !this.slash?.inline || t.inline).sort((a, b) => (mid ? Number(!!b.inline) - Number(!!a.inline) : 0));
+    const row = (t: Thing, args: string): Choice => ({ group: q ? undefined : t.group, name: t.name, cls: "thing", run: () => { this.cut(); t.run(args); }, nodes: () => [el("span", "face", t.face()), el("span", "c-text", t.name), ...(t.hint ? [el("span", "p-hint", t.hint)] : [])] });
+    const w = q.toLowerCase(), terms = (t: Thing) => `${t.name} ${t.also}`.toLowerCase().split(" "), rank = (t: Thing) => (t.also.split(" ").includes(w) || t.name.toLowerCase() === w ? 0 : t.name.toLowerCase().startsWith(w) ? 1 : terms(t).some((x) => x.startsWith(w)) ? 2 : 3);
+    const hit = list.filter((t) => fits(q, `${t.name} ${t.also}`) && rank(t) < 3).sort((a, b) => (q ? rank(a) - rank(b) : 0));
+    if (hit.length || !/\s/.test(q)) return hit.map((t) => row(t, ""));
+    const [first, ...rest] = q.split(/\s+/);
+    return list.filter((t) => t.args && `${t.name} ${t.also}`.toLowerCase().split(" ").some((x) => x.startsWith(first.toLowerCase()))).sort((a, b) => Number(b.also.split(" ").includes(first.toLowerCase())) - Number(a.also.split(" ").includes(first.toLowerCase()))).slice(0, 1).map((t) => row(t, rest.join(" ")));
+  }
+  /** Takes the /words back out, leaving no trace in undo. */
+  private cut() {
+    const s = this.slash, to = this.view.state.selection.main.head;
+    this.close(false);
+    if (s && to > s.from) this.view.dispatch({ changes: { from: s.from, to }, annotations: Transaction.addToHistory.of(false) });
+  }
+
+  // --- what can be added ---
+  private put(text: string, own: boolean, o: { caret?: number; packages?: string[]; extra?: (Change | null)[]; open?: boolean; back?: number } = {}) {
+    const n = need(this.text(), this.doc, o.packages ?? []);
+    insert(this.view, text, own, { caret: o.caret, open: o.open, back: o.back, extra: [n.change, ...(o.extra ?? [])].filter((x) => x !== null) });
+    if (n.added.length) this.shop.say(`Added ${n.added.join(" and ")} to the document setup`);
+  }
+  things(): Thing[] {
+    const text = this.text(), d = this.doc, W = "Writing", S = "To show", I = "In the sentence", T = "Statements";
+    const mine = statements(text, d), usual = [["theorem", "Theorem"], ["definition", "Definition"], ["lemma", "Lemma"]].filter(([e]) => !mine.some((s) => s.env === e)).map(([env, name]) => ({ env, name }));
+    const env = (e: string, extra: (Change | null)[] = [], packages: string[] = []) => this.put(`\\begin{${e}}\n\n\\end{${e}}`, true, { caret: e.length + 9, extra, packages });
+    return [
+      { group: W, name: "Section", also: "heading chapter h1", face: face("1", "big"), run: () => this.put("\\section{}", true, { caret: 9 }) },
+      { group: W, name: "Subsection", also: "heading h2", face: face("1.1"), run: () => this.put("\\subsection{}", true, { caret: 12 }) },
+      { group: W, name: "Subsubsection", also: "heading h3", face: face("1.1.1", "small"), run: () => this.put("\\subsubsection{}", true, { caret: 15 }) },
+      { group: W, name: "List", also: "bullets bulleted itemize points", face: draw("M11 8h12M11 14h12M11 20h9M6 8h.01M6 14h.01M6 20h.01"), run: () => this.put("\\begin{itemize}\n  \\item \n\\end{itemize}", true, { caret: 24 }) },
+      { group: W, name: "Numbered list", also: "enumerate steps", face: face("1. 2."), run: () => this.put("\\begin{enumerate}\n  \\item \n\\end{enumerate}", true, { caret: 26 }) },
+      { group: W, name: "Quotation", also: "quote block", face: face("“", "big"), run: () => env("quote") },
+      { group: S, name: "Equation", also: "maths math formula display align", face: face("∑", "big"), run: () => this.put("\\begin{equation}\n  x = y\n\\end{equation}", true) },
+      { group: S, name: "Table", also: "grid cells tabular rows", face: draw("M5 6.5h18M5 11h18M5 21.5h18M5 16.2h18M12 11v10.5"), hint: "or /table 4 × 3", args: true, run: (a) => { const m = /(\d+)\s*(?:[x×*,]|by)?\s*(\d+)?/i.exec(a); this.put(blankTable(Math.min(60, Number(m?.[1] ?? 4)), Math.max(1, Math.min(12, Number(m?.[2] ?? 3)))), true, { packages: ["booktabs"] }); } },
+      { group: S, name: "Picture", also: "figure image photo png pdf includegraphics", face: draw("M5 6h18v16H5zM5 18l5.5-5 4.5 4.5 3-2.5 5 4M17.5 10.5h.01"), args: true, run: (a) => this.pickPicture(this.caret, "", (n) => this.figure(n), a) },
+      { group: S, name: "Graph", also: "plot chart figure pgfplots line data", face: draw("M6 5v17h17M9 18c4 0 5-9 13-10"), run: () => this.put(blankGraph, true, { packages: ["pgfplots"] }) },
+      { group: S, name: "Code", also: "verbatim listing program", face: face("{ }", "mono"), run: () => env("verbatim") },
+      { group: I, inline: true, name: "Citation", also: "cite reference bibliography source doi paper", face: face(d.numeric ? "[1]" : "(a)"), hint: "or /cite and a name", args: true, run: (a) => this.pickWorks(this.caret, [], (keys, bib) => { const c = keys.join(","); this.put(`${citeCommand(this.text(), this.doc)}{${c}}`, false, { extra: [bib], open: !!bib }); }, a) },
+      { group: I, inline: true, name: "Cross-reference", also: "ref link figure table section equation see point", face: draw("M7 21V12a4 4 0 0 1 4-4h11M17.500 3.500 22 8l-4.500 4.500"), args: true, run: (a) => this.pickTarget(a) },
+      { group: I, inline: true, name: "Maths", also: "inline math symbol formula", face: face("x²", "it"), run: () => this.put("$x$", false) },
+      { group: I, inline: true, name: "Footnote", also: "note aside", face: () => el("span", "", "a", el("sup", "", "1")), run: () => { const p = this.view.state.selection.main.head, b = /[ ~]+$/.exec(this.view.state.sliceDoc(Math.max(0, p - 20), p))?.[0].length ?? 0; this.put("\\footnote{}", false, { back: b }); } },
+      { group: I, inline: true, name: "Link", also: "url web address href hyperlink", face: draw("M12 16l4-4M10.500 12.500 8 15a3.900 3.900 0 0 0 5.500 5.500l2.500-2.500M17.500 15.500 20 13a3.900 3.900 0 0 0-5.500-5.500L12 10"), run: () => this.askLink() },
+      ...[...mine, ...usual].map(({ env: e, name }) => ({ group: T, name, also: "theorem statement", face: face(`${name.slice(0, 3)}.`, "it"), run: () => { const def = defineStatement(this.text(), this.doc, e, name); env(e, [def]); if (def) this.shop.say(`Added ${name.toLowerCase()} to the document setup`); } })),
+      { group: T, name: "Proof", also: "qed theorem statement", face: face("∎"), run: () => env("proof", [], ["amsthm"]) },
+    ];
+  }
+  private figure(name: string) { this.put(`\\begin{figure}\n  \\centering\n  \\includegraphics[width=0.8\\linewidth]{${name}}\n  \\caption{}\n\\end{figure}`, true, { packages: ["graphicx"] }); }
+  async keep(f: File) {
+    if (!this.shop.keep) { this.shop.say("Open the paper’s folder first, so the picture has somewhere to go.", true); return; }
+    try { this.figure(await this.shop.keep(f)); } catch (e) { this.shop.say((e as Error).message, true); }
+  }
+
+  // --- choosing ---
+  private ask(label: string, c: Chooser, anchor: () => DOMRect | null, q: string, wide = false) { c.input.value = q; if (q) c.fill(); this.show(label, c.dom, anchor, wide); c.input.focus({ preventScroll: true }); c.mark(c.at); }
+
+  pickTarget(q = "") {
+    const c = targetList({ doc: () => this.doc }, () => this.text(), () => [], (t) => {
+      const head = this.view.state.selection.main.head, before = this.view.state.sliceDoc(Math.max(this.view.state.doc.lineAt(head).from, head - 60), head), label = t.label ?? t.fresh!.label;
+      const r = refSource(t, label, before, has(this.text(), this.doc, "cleveref"));
+      this.close(true);
+      this.put(r.insert, false, { open: false, back: r.cut, extra: t.fresh ? [{ from: t.fresh.at, to: t.fresh.at, insert: `\\label{${label}}` }] : [] });
+    });
+    this.ask("Point to something in the paper", c, this.caret, q);
+  }
+
+  pickPicture(anchor: () => DOMRect | null, now: string, done: (name: string) => void, q = "") {
+    let all: Picture[] | null = null, ready = false;
+    const pick = (name: string) => { this.close(true); done(name); };
+    const seen = new IntersectionObserver((es) => { for (const e of es) if (e.isIntersecting) { seen.unobserve(e.target); (e.target as HTMLElement).replaceChildren(picture((e.target as HTMLElement).dataset.pic!, null)); } });
+    const c = new Chooser({ label: "Find a picture", tiles: true, items: (q) => [
+      ...(all ?? []).filter((p) => fits(q, p.name)).map((p): Choice => ({ name: p.name, cls: "tile", on: p.name === now, run: () => pick(p.name), nodes: () => { const t = el("span", "thumb"); t.dataset.pic = p.show; seen.observe(t); return [t, el("span", "path", p.name.split("/").pop()!)]; } })),
+      ...(ready && !all && /\.\w+$|\w{3}/.test(q) ? [{ name: `Use ${q}`, cls: "plain", run: () => pick(q), nodes: () => [el("span", "", "Use "), el("span", "path", q)] }] : []),
+    ] });
+    const foot = el("div", "c-acts"), act = (t: string, f: () => void) => { const b = el("button", "act", t); b.type = "button"; b.onclick = f; return b; };
+    const take = async (f?: File | null) => { if (!f || !this.shop.keep) return; try { pick(await this.shop.keep(f)); } catch (e) { c.say((e as Error).message, true); } };
+    c.dom.append(foot);
+    c.dom.ondragover = (e) => { if (this.shop.keep) e.preventDefault(); };
+    c.dom.ondrop = (e) => { e.preventDefault(); void take(e.dataTransfer?.files[0]); };
+    c.say("Looking for pictures…");
+    this.ask("Choose a picture", c, anchor, q, true);
+    void this.shop.pictures().then((x) => {
+      all = x; ready = true;
+      if (!c.dom.isConnected) return;
+      c.fill(); this.place();
+      if (!x) { c.say("Only one file is open, so its pictures can’t be shown. Type a file name, or"); foot.append(act("choose the paper’s folder", () => { this.close(false); this.shop.findFolder(); })); return; }
+      c.say(x.length ? "" : "No pictures in this folder yet.");
+      if (this.shop.keep) { const i = el("input"); i.type = "file"; i.accept = ".png,.jpg,.jpeg,.pdf"; i.hidden = true; i.onchange = () => void take(i.files?.[0]); foot.append(i, act("Add one from your computer", () => i.click()), el("span", "quiet", "or drop it here")); }
+    });
+  }
+
+  pickWorks(anchor: () => DOMRect | null, now: string[], done: (keys: string[], bib: Change | null) => void, q = "", back?: () => void) {
+    let changed = false;
+    const picked = new Set(now), d = this.doc, text = this.text(), plain = (s: string) => decode(s, "text").text;
+    const bibs = d.tails.filter((t) => /\.bib$/i.test(t.path)), listed = [...d.bib.values()].filter((b) => !b.entry), can = !!bibs.length || !!listed.length;
+    const works = [...d.bib].map(([key, b]) => { const e = b.entry; return { key, who: e ? `${plain(shortNames(e))}, ${yearOf(e)}` : /\D/.test(b.label) ? b.label.replace(/\(/, ", ").replace(/\)$/, "") : key, title: e ? plain(e.fields.title ?? "") : richText(text.slice(b.bodyFrom, b.to).trim(), d).textContent ?? "", all: e ? plain(Object.values(e.fields).join(" ")) : "", num: d.numeric && d.cited.includes(key) ? `[${b.label}]` : "", cited: d.cited.includes(key), doi: cleanDoi(e?.fields.doi).toLowerCase() }; }).sort((a, b) => Number(b.cited) - Number(a.cited) || a.who.localeCompare(b.who));
+    let found: { q: string; list: Work[] } | null = null;
+    const finish = (key: string | null, bib: Change | null = null) => { if (key) picked.add(key); this.close(true); if (picked.size) done([...picked], bib); };
+    const toggle = (key: string) => { changed = true; if (picked.has(key)) picked.delete(key); else picked.add(key); c.fill(c.input.value, true); hint(); };
+    const hint = () => c.say(picked.size ? `${picked.size} picked. Enter to finish, Tab to add or remove.` : "Enter to cite, Tab to pick several.");
+    const ask = async (q: string) => {
+      c.say("Asking Crossref…");
+      try { found = { q, list: await lookup(q) }; } catch { c.say("Crossref could not be reached.", true); return; }
+      if (!c.dom.isConnected || c.input.value.trim() !== q) return;
+      c.fill(); c.say(found.list.length ? "Enter adds it to the references and cites it." : "Crossref has nothing like this.");
+    };
+    const adopt = (w: Work) => {
+      const same = works.find((x) => x.doi && x.doi === w.doi.toLowerCase());
+      if (same) { finish(same.key); return; }
+      learn(w);
+      const key = keyFor(w, d.bib), t = bibs.at(-1), last = listed.at(-1);
+      if (t) { const src = text.slice(t.open, t.close); finish(key, { from: t.close, to: t.close, insert: `${src && !src.endsWith("\n") ? "\n" : ""}\n${entrySource(w, key, src)}\n` }); }
+      else if (last) { const e = asEntry(w, key); finish(key, { from: last.to, to: last.to, insert: `\n\n\\bibitem${d.numeric ? "" : `[${shortNames(e)}(${yearOf(e)})]`}{${key}}\n${reference(e)}` }); }
+    };
+    const two = (a: string, b: string, n = "", doi = "") => [el("span", "c-two", el("span", "c-who", a), el("span", "c-title", b), ...(doi ? [el("span", "c-doi", doi)] : [])), el("span", "c-n", n)];
+    const c: Chooser = new Chooser({ label: "Author, title, year or DOI", items: (q) => {
+      const doi = /10\.\d{4,9}\/\S+/.exec(q)?.[0].toLowerCase(), hit = works.filter((w) => (doi ? w.doi === doi : fits(q, `${w.who} ${w.title} ${w.key} ${w.all}`))).sort((a, b) => Number(fits(q, b.who)) - Number(fits(q, a.who))).slice(0, 80);
+      return [
+        ...hit.map((w): Choice => ({ group: q ? "In the references" : w.cited ? "Cited in this paper" : "Not cited yet", name: `${w.who}. ${w.title}`, on: picked.has(w.key), run: () => finish(w.key), enter: () => finish(changed ? null : w.key), add: () => toggle(w.key), nodes: () => two(w.who, w.title, w.num) })),
+        ...(can && found?.q === q ? found.list.map((w): Choice => ({ group: "On Crossref", name: `Add ${w.title}`, run: () => adopt(w), nodes: () => two(`${w.authors.length ? w.authors[0].split(",")[0] : "No author"}${w.authors.length > 1 ? " et al." : ""}, ${w.years[0] ?? "no date"}`, `${w.title}${w.journal[0] ? `. ${w.journal[0]}` : ""}`, "", w.doi) }))
+          : can && q.length > 3 ? [{ group: "Somewhere new", name: `Look up ${q} on Crossref`, cls: "plain", run: () => void ask(q), nodes: () => [el("span", "c-text", "Look up ", el("em", "", q), " on Crossref")] }] : []),
+      ];
+    } });
+    if (back) this.closed = back;
+    this.ask("Choose what to cite", c, anchor, q);
+    if (back) this.closed = back;
+    if (can) hint(); else c.say("This paper has no .bib file, so there is nothing to choose from yet.");
+  }
+
+  private askLink() {
+    const to = el("input"), words = el("input"), form = el("form", "link-form", el("label", "f", el("span", "", "Address"), to), el("label", "f", el("span", "", "Words to show, if not the address"), words), el("p", "c-foot", "Enter to add"));
+    to.type = "text"; to.inputMode = "url"; to.placeholder = "https://"; to.spellcheck = false; words.type = "text"; to.autocomplete = words.autocomplete = "off";
+    const go = el("button"); go.type = "submit"; go.hidden = true; form.append(go);
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      let url = to.value.trim().replace(/[{}\\\s]/g, "");
+      if (!url) { to.focus(); return; }
+      if (!/^[a-z][a-z\d+.-]*:/i.test(url)) url = url.includes("@") && !url.includes("/") ? `mailto:${url}` : `https://${url}`;
+      const shown = words.value.trim(), short = !shown && !/^mailto:/.test(url), said = shown || url.replace(/^mailto:/, "");
+      this.close(true);
+      this.put(short ? `\\url{${url}}` : `\\href{${url.replace(/(?<!\\)[%#]/g, "\\$&")}}{${encode(said, "text", "{")}}`, false, { open: false, packages: short && has(this.text(), this.doc, "url") ? [] : ["hyperref"] });
+    };
+    this.show("Add a link", form, this.caret);
+    to.focus({ preventScroll: true });
+  }
+}

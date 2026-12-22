@@ -8,7 +8,7 @@
 import { decode, type Format } from "./file";
 import { END, IN, OUT, TAIL } from "./parse";
 
-export interface Folder { read(path: string): Promise<Uint8Array | null> }
+export interface Folder { read(path: string): Promise<Uint8Array | null>; /** Every picture in it. */ pictures?(): Promise<string[]>; /** Writes a new file; false if there is one already. */ add?(path: string, b: Uint8Array<ArrayBuffer>): Promise<boolean> }
 export interface Part { text: string; format: Format }
 export interface Paper { root: string; doc: string; parts: Map<string, Part>; missing: string[] }
 

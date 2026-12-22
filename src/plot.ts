@@ -1,7 +1,8 @@
 /** Reads the simple, common part of a pgfplots axis, and edits single options in it. */
 import { closeBrace, type Span } from "./parse";
 
-export interface Series { points: [number, number][]; dashed: boolean; hidden: boolean; name: string; opts: Span | null; at: number }
+/** `body` is the formula or coordinates; `legend` the words of its name; `end` the end of the whole \\addplot. */
+export interface Series { body: Span; legend: Span | null; from: number; end: number; coords: boolean; marks: boolean; domain: string; points: [number, number][]; dashed: boolean; hidden: boolean; name: string; opts: Span | null; at: number }
 export interface Plot {
   axis: Span;
   opts: Span | null;
@@ -86,7 +87,7 @@ export function readPlot(s: string): Plot | null {
   for (let a = re.exec(s); a && a.index < e; a = re.exec(s)) {
     let j = a.index + a[0].length;
     if (a[0][0] === "%") continue;
-    if (a[0] === "\\addlegendentry") { const n = closeBrace(s, j, e); if (n > 0 && series.length) series[series.length - 1].name = s.slice(j + 1, n - 1); continue; }
+    if (a[0] === "\\addlegendentry") { const n = closeBrace(s, j, e); if (n > 0 && series.length) { const q = series[series.length - 1]; q.name = s.slice(j + 1, n - 1); q.legend = { from: j + 1, to: n - 1 }; } continue; }
     const at = j;
     let po: Span | null = null;
     if (s[j] === "[") { const n = closeBrace(s, j, e, "[", "]"); if (n < 0) return null; po = { from: j + 1, to: n - 1 }; j = n; }
@@ -106,7 +107,8 @@ export function readPlot(s: string): Plot | null {
     }
     points = points.filter((p) => p.every(Number.isFinite));
     if (!points.length) return null;
-    series.push({ points, dashed: list.some((x) => /dash|dotted/.test(x.key)), hidden: list.some((x) => x.key === "draw" && x.value === "none"), name: "", opts: po, at });
+    const semi = /^\s*;/.exec(s.slice(b, e));
+    series.push({ body: { from: j + lead[0].length + 1, to: b - 1 }, legend: null, from: a.index, end: b + (semi?.[0].length ?? 0), coords: !!lead[1], marks: list.some((x) => x.key === "only marks"), domain: list.find((x) => x.key === "domain")?.value ?? get("domain") ?? "-5:5", points, dashed: list.some((x) => /dash|dotted/.test(x.key)), hidden: list.some((x) => x.key === "draw" && x.value === "none"), name: "", opts: po, at });
     re.lastIndex = b;
   }
   if (!series.length) return null;
@@ -123,9 +125,10 @@ export function readPlot(s: string): Plot | null {
 
 export interface Change { from: number; to: number; insert: string }
 
-/** The smallest edit that sets one option, or removes it when `value` is null. */
+/** The smallest edit that sets one option, or removes it when `value` is null. An empty value sets a plain switch. */
 export function setOption(s: string, opts: Span | null, at: number, key: string, value: string | null): Change | null {
-  if (!opts) return value === null ? null : { from: at, to: at, insert: `[${key}=${value}]` };
+  const pair = value ? `${key}=${value}` : key;
+  if (!opts) return value === null ? null : { from: at, to: at, insert: `[${pair}]` };
   const list = options(s, opts), k = list.findIndex((x) => x.key === key);
   if (k >= 0) {
     const x = list[k];
@@ -133,8 +136,8 @@ export function setOption(s: string, opts: Span | null, at: number, key: string,
     return k + 1 < list.length ? { from: x.from, to: list[k + 1].from, insert: "" } : { from: k ? list[k - 1].to : x.from, to: x.to, insert: "" };
   }
   if (value === null) return null;
-  if (!list.length) return { from: opts.from, to: opts.from, insert: `${key}=${value}` };
-  return { from: list[0].from, to: list[0].from, insert: `${key}=${value}, ` };
+  if (!list.length) return { from: opts.from, to: opts.from, insert: pair };
+  return { from: list[0].from, to: list[0].from, insert: `${pair}, ` };
 }
 
 export function ticks(lo: number, hi: number, want = 5): number[] {
@@ -145,3 +148,46 @@ export function ticks(lo: number, hi: number, want = 5): number[] {
   for (let k = Math.ceil(lo / step - 1e-9); k * step <= hi + step * 1e-9; k++) out.push(Number((k * step).toPrecision(12)));
   return out;
 }
+
+// --- editing whole series: each takes the figure's source and gives it back changed ---
+const put = (s: string, c: Change | null) => (c ? s.slice(0, c.from) + c.insert + s.slice(c.to) : s);
+export const axisOption = (s: string, key: string, value: string | null) => { const p = readPlot(s); return p ? put(s, setOption(s, p.opts, p.axis.from + "\\begin{axis}".length, key, value)) : s; };
+export const seriesOption = (s: string, k: number, key: string, value: string | null) => { const q = readPlot(s)?.series[k]; return q ? put(s, setOption(s, q.opts, q.at, key, value)) : s; };
+export const setBody = (s: string, k: number, text: string) => { const q = readPlot(s)?.series[k]; return q ? put(s, { ...q.body, insert: text }) : s; };
+/** One pair of numbers per line, however they are separated. Unfinished lines are left out. */
+export const readPairs = (t: string): [string, string][] => t.split("\n").flatMap((l) => { const n = l.match(/[-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?/gi); return n && n.length >= 2 ? [[n[0], n[1]] as [string, string]] : []; });
+export const pairsOf = (s: string, q: Series) => [...s.slice(q.body.from, q.body.to).matchAll(/\(\s*([-+\d.e]+)\s*,\s*([-+\d.e]+)\s*\)/g)].map((m) => ({ x: m[1], y: m[2], from: q.body.from + m.index, to: q.body.from + m.index + m[0].length }));
+/** Rewrites only the points that differ. */
+export function setPairs(s: string, k: number, want: [string, string][]): string {
+  const q = readPlot(s)?.series[k];
+  if (!q || !want.length) return s;
+  const have = pairsOf(s, q), same = (i: number, j: number) => have[i].x === want[j][0] && have[i].y === want[j][1];
+  let a = 0, b = 0;
+  while (a < have.length && a < want.length && same(a, a)) a++;
+  while (b < have.length - a && b < want.length - a && same(have.length - 1 - b, want.length - 1 - b)) b++;
+  const mid = want.slice(a, want.length - b).map(([x, y]) => `(${x}, ${y})`).join(" ");
+  if (have.length - b > a) { const from = have[a].from, to = have[have.length - b - 1].to; return mid ? put(s, { from, to, insert: mid }) : a ? put(s, { from: have[a - 1].to, to, insert: "" }) : put(s, { from, to: have[have.length - b].from, insert: "" }); }
+  if (!mid) return s;
+  return a ? put(s, { from: have[a - 1].to, to: have[a - 1].to, insert: ` ${mid}` }) : put(s, { from: have[0]?.from ?? q.body.from, to: have[0]?.from ?? q.body.to, insert: `${mid} ` });
+}
+export function setLegend(s: string, k: number, name: string): string {
+  const q = readPlot(s)?.series[k];
+  if (!q) return s;
+  if (q.legend) return put(s, { ...q.legend, insert: name });
+  const indent = /[ \t]*$/.exec(s.slice(0, q.from))![0];
+  return name ? put(s, { from: q.end, to: q.end, insert: `\n${indent}\\addlegendentry{${name}}` }) : s;
+}
+export function addSeries(s: string, coords: boolean): string {
+  const p = readPlot(s);
+  if (!p) return s;
+  const q = p.series[p.series.length - 1], at = q.legend ? q.legend.to + 1 : q.end, indent = /[ \t]*$/.exec(s.slice(0, q.from))![0];
+  const lo = Number(p.xmin.toPrecision(4)), hi = Number(p.xmax.toPrecision(4)), y = Number(((p.ymin + p.ymax) / 2).toPrecision(3));
+  return put(s, { from: at, to: at, insert: `\n${indent}${coords ? `\\addplot coordinates {(${lo}, ${y}) (${hi}, ${y})};` : `\\addplot[domain=${lo}:${hi}] {${y}};`}` });
+}
+export function dropSeries(s: string, k: number): string {
+  const p = readPlot(s), q = p?.series[k];
+  if (!p || !q || p.series.length < 2) return s;
+  const from = s.slice(0, q.from).trimEnd().length;
+  return s.slice(0, from) + s.slice(q.legend ? q.legend.to + 1 : q.end);
+}
+export const blankGraph = "\\begin{figure}\n  \\centering\n  \\begin{tikzpicture}\n    \\begin{axis}[grid=major]\n      \\addplot coordinates {(0, 0) (1, 1) (2, 4) (3, 9)};\n    \\end{axis}\n  \\end{tikzpicture}\n  \\caption{}\n\\end{figure}";

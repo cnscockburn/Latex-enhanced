@@ -1,7 +1,10 @@
 /** Turns pieces of LaTeX into DOM. Text is always added as text nodes, never as HTML. */
 import temml from "temml";
 import { closeBrace, expand, parse, type Doc, type Obj } from "./parse";
-import { reference } from "./bib";
+import { type Entry, reference } from "./bib";
+import { checkAll, checking, cleanDoi, resultFor, stopChecking } from "./crossref";
+import { captionSpan } from "./elements";
+import { decode } from "./bibtext";
 import { picture } from "./images";
 import { readPlot, ticks, type Plot } from "./plot";
 
@@ -136,11 +139,8 @@ export function richText(src: string, outer: Doc): DocumentFragment {
 }
 
 function caption(src: string): string | null {
-  src = src.replace(/\\begin\{(subfigure|subtable|minipage)\}[\s\S]*?\\end\{\1\}/g, (x) => (/\\caption/.test(src.replace(x, "")) ? "" : x));
-  const m = /\\caption\*?(\[[^\]]*\])?(?=\{)/.exec(src);
-  if (!m) return null;
-  const a = m.index + m[0].length, b = closeBrace(src, a);
-  return b < 0 ? null : src.slice(a + 1, b - 1).replace(/\\label\{[^}]*\}/g, "");
+  const c = captionSpan(src);
+  return c && src.slice(c.from, c.to).replace(/\\label\{[^}]*\}/g, "");
 }
 
 function split(src: string, sep: "&" | "\\\\"): string[] {
@@ -202,11 +202,12 @@ function svg(tag: string, attrs: Record<string, string | number>, text?: string)
 }
 
 let clip = 0;
+const words = (s: string) => decode(s, "text").text;
 export function chart(p: Plot): SVGElement {
   const L = 48, R = 474, T = 26, B = 226, id = `clip${clip++}`;
   const X = (x: number) => L + ((x - p.xmin) / (p.xmax - p.xmin)) * (R - L), Y = (y: number) => B - ((y - p.ymin) / (p.ymax - p.ymin)) * (B - T);
   const shown = p.series.filter((s) => !s.hidden);
-  const root = svg("svg", { viewBox: `0 0 600 ${p.xlabel ? 280 : 262}`, role: "img", "aria-label": `Line chart${shown.length ? ` of ${shown.map((s) => s.name || "a series").join(" and ")}` : ""}, x from ${p.xmin} to ${p.xmax}` });
+  const root = svg("svg", { viewBox: `0 ${p.ylabel ? -14 : 0} 600 ${(p.xlabel ? 280 : 262) + (p.ylabel ? 14 : 0)}`, role: "img", "aria-label": `Line chart${shown.length ? ` of ${shown.map((s) => s.name || "a series").join(" and ")}` : ""}, x from ${p.xmin} to ${p.xmax}` });
   const cp = svg("clipPath", { id });
   cp.append(svg("rect", { x: L, y: T - 3, width: R - L + 3, height: B - T + 6 }));
   root.append(cp);
@@ -217,14 +218,16 @@ export function chart(p: Plot): SVGElement {
   }
   root.append(svg("line", { x1: L, x2: R, y1: B, y2: B, class: "c-axis" }));
   for (const t of ticks(p.xmin, p.xmax)) root.append(svg("text", { x: X(t), y: B + 24, "text-anchor": "middle", class: "c-tick" }, String(t).replace("-", "−")));
-  if (p.xlabel) root.append(svg("text", { x: (L + R) / 2, y: B + 48, "text-anchor": "middle", class: "c-tick" }, p.xlabel));
+  if (p.xlabel) root.append(svg("text", { x: (L + R) / 2, y: B + 48, "text-anchor": "middle", class: "c-tick" }, words(p.xlabel)));
+  if (p.ylabel) root.append(svg("text", { x: 0, y: 4, class: "c-tick" }, words(p.ylabel)));
   const ends: { y: number; name: string; k: number }[] = [];
   shown.forEach((s) => {
     const k = p.series.indexOf(s);
-    root.append(svg("polyline", { points: s.points.map(([x, y]) => `${X(x).toFixed(1)},${Y(y).toFixed(1)}`).join(" "), class: `c-line c${Math.min(k, 3)}${s.dashed ? " dash" : ""}`, "clip-path": `url(#${id})` }));
+    if (s.marks) for (const [x, y] of s.points) root.append(svg("circle", { cx: X(x).toFixed(1), cy: Y(y).toFixed(1), r: 4, class: `c-mark c${Math.min(k, 3)}`, "clip-path": `url(#${id})` }));
+    else root.append(svg("polyline", { points: s.points.map(([x, y]) => `${X(x).toFixed(1)},${Y(y).toFixed(1)}`).join(" "), class: `c-line c${Math.min(k, 3)}${s.dashed ? " dash" : ""}`, "clip-path": `url(#${id})` }));
     const inside = s.points.filter(([x, y]) => x <= p.xmax && y <= p.ymax && y >= p.ymin), next = s.points.find(([x]) => x >= p.xmax);
     const last = inside.at(-1);
-    if (last && s.name) ends.push({ y: Math.min(B, Math.max(T, Y(next && next[1] <= p.ymax ? (next[1] + last[1]) / 2 : last[1]))), name: s.name, k });
+    if (last && s.name) ends.push({ y: Math.min(B, Math.max(T, Y(next && next[1] <= p.ymax ? (next[1] + last[1]) / 2 : last[1]))), name: words(s.name), k });
   });
   ends.sort((a, b) => a.y - b.y).forEach((e, i) => { if (i) e.y = Math.max(e.y, ends[i - 1].y + 19); root.append(svg("text", { x: R + 10, y: e.y + 5, class: `c-name c${Math.min(e.k, 3)}` }, e.name)); });
   return root;
@@ -304,21 +307,58 @@ export function drawObj(o: Obj, src: string, d: Doc, field: (f: string) => strin
       break;
     }
     case "refs": {
-      n.append(el("div", "refs-h", "References"));
+      n.append(el("div", "refs-top", el("span", "refs-h", "References"), el("button", "act refs-check"), el("span", "refs-sum")));
       if (!/^\\begin/.test(src)) {
         d.cited.forEach((key, i) => {
           const b = d.bib.get(key);
           if (!b?.entry) return;
-          const e = el("div", `ref-entry${d.numeric ? " numbered" : ""}`, ...(d.numeric ? [el("span", "ref-n", `[${i + 1}]`)] : []), el("span", "ref-t", richText(reference(b.entry), d)));
+          const e = el("div", `ref-entry${d.numeric ? " numbered" : ""}`, ...(d.numeric ? [el("span", "ref-n", `[${i + 1}]`)] : []), el("span", "ref-t", richText(reference(b.entry), d), el("span", "ref-d", el("span", "doi"), el("span", "s"))));
           e.dataset.key = key;
           n.append(e);
         });
         if (!d.cited.length) n.append(el("div", "holder", "Cited works will be listed here."));
       } else for (const [key, b] of d.bib) { if (b.from < o.from || b.to > o.to) continue; const e = el("div", "ref-entry", richText(src.slice(b.bodyFrom - o.from, b.to - o.from).trim(), d)); e.dataset.key = key; n.append(e); }
+      paintRefs(n, d);
       break;
     }
   }
-  n.setAttribute("role", "button");
+  n.setAttribute("role", o.kind === "refs" ? "group" : "button");
   n.setAttribute("aria-label", o.kind === "cite" || o.kind === "ref" ? `${NAMES[o.kind]} ${n.textContent}` : objName(o));
   return n;
+}
+
+/** One reference's standing with Crossref, in a few words. */
+export function statusOf(e: Entry): { text: string; cls: string } {
+  const r = resultFor(e);
+  switch (r.state) {
+    case "checked": return r.differs.length ? { text: `${r.differs.map((x) => (({ number: "issue", author: "authors", journaltitle: "journal" }) as Record<string, string>)[x.field] ?? x.field).join(", ")} differ${r.differs.length === 1 && r.differs[0].field !== "author" && r.differs[0].field !== "pages" ? "s" : ""}`.replace(/^./, (c) => c.toUpperCase()), cls: "bad" } : { text: "✓ Checked", cls: "good" };
+    case "wrong": return { text: "DOI is for another work", cls: "bad" };
+    case "unregistered": return { text: "DOI doesn’t exist", cls: "bad" };
+    case "found": return { text: "DOI found", cls: "bad" };
+    case "nomatch": return { text: "Not on Crossref", cls: "" };
+    case "elsewhere": return { text: "Not held by Crossref", cls: "" };
+    case "nodoi": return { text: "No DOI", cls: "" };
+    case "busy": return { text: "Checking…", cls: "" };
+    case "failed": return { text: "Couldn’t check", cls: "" };
+    default: return { text: "", cls: "" };
+  }
+}
+/** Writes the latest results into a drawn reference list. */
+export function paintRefs(n: ParentNode, d: Doc) {
+  const list = d.cited.flatMap((k) => d.bib.get(k)?.entry ?? []), b = n.querySelector<HTMLButtonElement>(".refs-check");
+  if (!b) return;
+  for (const row of n.querySelectorAll<HTMLElement>(".ref-entry")) {
+    const e = d.bib.get(row.dataset.key!)?.entry, at = row.querySelector(".ref-d");
+    if (!e || !at) continue;
+    const t = statusOf(e), s = at.querySelector(".s")!;
+    at.querySelector(".doi")!.textContent = cleanDoi(e.fields.doi);
+    if (s.textContent !== t.text) s.textContent = t.text;
+    s.className = `s ${t.cls}`;
+  }
+  b.type = "button"; b.hidden = !list.length;
+  b.textContent = checking() ? "Stop" : "Check DOIs with Crossref";
+  b.onclick = () => (checking() ? stopChecking() : void checkAll(list));
+  const all = list.map((e) => resultFor(e)), n1 = (f: (r: (typeof all)[number]) => boolean) => all.filter(f).length;
+  const good = n1((r) => r.state === "checked" && !r.differs.length), look = n1((r) => (r.state === "checked" && !!r.differs.length) || r.state === "wrong" || r.state === "unregistered" || r.state === "found"), none = n1((r) => r.state === "nodoi" || r.state === "nomatch"), left = n1((r) => ["unchecked", "nodoi", "busy", "failed"].includes(r.state));
+  n.querySelector(".refs-sum")!.textContent = checking() ? `${list.length - left} of ${list.length}` : good + look ? `${good} match, ${look} to look at${none ? `, ${none} without a DOI` : ""}` : "";
 }

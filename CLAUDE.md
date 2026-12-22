@@ -16,7 +16,12 @@ A LaTeX editor whose main goal is to be beautiful to read and a pleasure to writ
 - The `.tex` text is the only document. Everything on screen is CodeMirror decorations over it; never rewrite text the user did not edit.
 - `src/parse.ts` reads the LaTeX. Anything it does not know is shown as code.
 - `src/project.ts` joins a paper's files into that one document and splits it back on save. Private-use characters (`\ue000` to `\ue003`) mark where each file starts and ends; the `sealed` filter in `src/editor.ts` stops edits from breaking them. `.bib` files and preamble inputs sit hidden after the end.
-- `src/bib.ts` reads `.bib` entries, `src/images.ts` loads figures.
+- `src/bib.ts` reads `.bib` entries, `src/bibtext.ts` turns a field into plain words and an edit back into the smallest change to the file, `src/refcard.ts` is the reference form. `src/images.ts` loads figures.
+- `src/crossref.ts` checks references. It asks one question at a time (Crossref's limit), only when the user clicks, and never sends anything about the user. Compare loosely: a false alarm is worse than a missed detail.
+- `src/add.ts` is the `/` menu, the pop-up and its pickers. `things()` there is the one list of what can be added; Ctrl+K uses it too. `src/chooser.ts` is the searchable list they share.
+- `src/forms.ts` has the input for each kind of element, `src/piece.ts` the small editor inside them, `src/symbols.ts` the maths palette. A form is a view of the element's source: it reads `host.src()` and hands back the whole source changed, and the panel applies the smallest difference. If a form cannot read a source faithfully, the panel shows code instead.
+- `src/elements.ts` works out packages, labels, reference targets and new `.bib` entries. Anything an insertion needs elsewhere goes in the same transaction, so one undo removes it. `src/grid.ts` reads and edits tables.
+- `src/map.ts` draws the paper's files and the cross-references between them.
 - `src/editor.ts` holds the `model` state field: the parsed document, plus the `session` shown in the right column.
 - `src/panel.ts` is the right column, `src/render.ts` draws objects, `src/plot.ts` reads and edits simple pgfplots graphs, `src/file.ts` opens and saves, `src/palette.ts` is every menu.
 - `here()` in `src/main.ts` is the one current section. The outline, top line and fading must all use it.

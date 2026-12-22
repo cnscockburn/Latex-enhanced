@@ -1,40 +1,53 @@
 /** The right column: the source of whatever you are on, and controls where they help. */
 import { defaultKeymap, redo, undo } from "@codemirror/commands";
-import { Annotation, EditorState, RangeSetBuilder } from "@codemirror/state";
-import { Decoration, EditorView, keymap, ViewPlugin, type DecorationSet, type ViewUpdate } from "@codemirror/view";
-import { closePanel, fromPanel, model, type Session } from "./editor";
-import { el, math } from "./render";
-import { readPlot, setOption, type Change, type Plot } from "./plot";
+import { Annotation, EditorState } from "@codemirror/state";
+import { EditorView, keymap, type ViewUpdate } from "@codemirror/view";
+import { closePanel, fromPanel, model, type Field, type Session } from "./editor";
+import { shortNames, yearOf } from "./bib";
+import { RefCard } from "./refcard";
+import { el, math, statusOf } from "./render";
+import { need } from "./elements";
+import { GraphForm, MathForm, NoteForm, PictureForm, readPicture, RefForm, shell, TableForm, type Form } from "./forms";
+import { readGrid } from "./grid";
+import { tokens, type Host } from "./piece";
+import { readPlot, type Change } from "./plot";
 
+/** What the column asks of the rest of the app. */
+export interface Desk {
+  picture(from: HTMLElement, now: string, done: (name: string) => void): void;
+  works(from: HTMLElement, now: string[], done: (keys: string[], bib: Change | null) => void): void;
+  added(packages: string[]): void;
+}
+
+const TOP = 78;
 const synced = Annotation.define<boolean>();
-const tokens = ViewPlugin.fromClass(class {
-  deco: DecorationSet;
-  constructor(v: EditorView) { this.deco = this.build(v); }
-  update(u: ViewUpdate) { if (u.docChanged || u.viewportChanged) this.deco = this.build(u.view); }
-  build(v: EditorView) {
-    const b = new RangeSetBuilder<Decoration>();
-    for (const { from, to } of v.visibleRanges)
-      for (const m of v.state.sliceDoc(from, to).matchAll(/(?<!\\)(%.*)|(\\[a-zA-Z]+\*?|\\.)|([{}$&^_[\]])/g))
-        b.add(from + m.index, from + m.index + m[0].length, Decoration.mark({ class: m[1] ? "k-note" : m[2] ? "k-cmd" : "k-dim" }));
-    return b.finish();
-  }
-}, { decorations: (p) => p.deco });
-
 export class Panel {
   readonly dom = el("aside", "panel");
   private uid = 0;
   private shape = "";
-  private views: EditorView[] = [];
+  private views: { i: number; v: EditorView }[] = [];
+  private card: RefCard | null = null;
+  private picks: (() => void) | null = null;
+  /** Which of a citation's works is showing, and whether as code. */
+  private pick = 0;
+  private code = false;
+  /** How far the column is lifted so all of it can be seen. */
+  private shift = 0;
+  private unfit = false;
   private status = el("p", "p-note");
-  private controls: ((p: Plot | null) => void) | null = null;
+  private form: Form | null = null;
+  private flip = el("button", "act");
 
-  constructor(private main: EditorView) {
+  constructor(private main: EditorView, private desk: Desk) {
     this.dom.hidden = true;
+    new ResizeObserver(() => { if (!this.dom.hidden && this.dom.getBoundingClientRect().bottom > innerHeight) { this.fit(); this.placeNow(); } }).observe(this.dom);
     this.dom.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closePanel(this.main); } });
   }
   get focused() { return this.dom.contains(document.activeElement); }
-  focus() {
-    const v = this.views[this.views.length > 1 && this.dom.dataset.kind === "cite" ? 1 : 0];
+  focus(fresh = false) {
+    if (this.form) { this.form.focus(fresh); return; }
+    if (this.card) { this.card.focus(); return; }
+    const v = this.views[0]?.v;
     if (!v) { this.dom.querySelector<HTMLElement>("button")?.focus({ preventScroll: true }); return; }
     v.contentDOM.focus({ preventScroll: true });
     if (!v.state.selection.main.head) v.dispatch({ selection: { anchor: this.caret(v.state.doc.toString()) } });
@@ -50,11 +63,52 @@ export class Panel {
       return;
     }
     const shape = s.fields.map((f) => f.label).join("|") + (s.note ?? "");
-    if (s.uid !== this.uid || (shape !== this.shape && !this.focused)) { this.uid = s.uid; this.shape = shape; this.build(s); } else this.sync(s);
+    if (s.uid !== this.uid || (shape !== this.shape && !this.focused)) { if (s.uid !== this.uid) { this.pick = 0; this.code = false; } this.uid = s.uid; this.shape = shape; this.build(s); this.shift = 0; this.unfit = true; this.place(); } else this.sync(s);
     this.report(s);
     this.placeNow();
   }
-  private destroy() { this.views.forEach((v) => v.destroy()); this.views = []; this.controls = null; }
+  private destroy() { this.views.forEach((x) => x.v.destroy()); this.views = []; this.form?.destroy(); this.form = null; this.card = null; this.picks = null; }
+  /** Crossref has answered something. */
+  judged() { this.card?.judge(); this.picks?.(); }
+
+  /** The .bib entry a field covers. */
+  private entry(f: Field | undefined) {
+    const d = this.main.state.field(model).doc, b = f && [...d.bib.values()].find((x) => x.entry && x.from === f.from), t = b && d.tails.find((x) => x.open <= b.from && b.to <= x.close);
+    return b?.entry && t ? { e: b.entry, bib: this.main.state.sliceDoc(t.open, t.close), base: t.open, label: b.label } : null;
+  }
+  private keys(s: Session) { return /\{([^}]*)\}\s*$/.exec(this.main.state.sliceDoc(s.from, s.to))?.[1].split(",").map((k) => k.trim()).filter(Boolean) ?? []; }
+  private references(s: Session) {
+    const works = s.fields.map((f, i) => ({ i, f })).filter(({ f }) => this.entry(f)), at = works[Math.min(this.pick, works.length - 1)].i;
+    if (works.length > 1) {
+      const list = el("div", "works");
+      list.append(...works.map(({ i }, k) => {
+        const x = this.entry(s.fields[i])!, b = el("button", "", el("span", "n", this.main.state.field(model).doc.numeric ? `[${x.label}]` : ""), el("span", "", `${shortNames(x.e).replace(/[{}]/g, "")}, ${yearOf(x.e)}`), el("span", "s"));
+        b.type = "button"; b.setAttribute("aria-pressed", String(i === at));
+        b.onclick = () => { this.pick = k; this.build(this.main.state.field(model).session!); this.focus(); };
+        return b;
+      }));
+      this.picks = () => [...list.children].forEach((b, k) => { const x = this.entry(this.main.state.field(model).session?.fields[works[k].i]); if (x) { const t = statusOf(x.e); const n = b.querySelector<HTMLElement>(".s")!; n.textContent = t.text; n.className = `s ${t.cls}`; } });
+      this.picks();
+      this.dom.append(list);
+    }
+    if (this.code) this.source(s, at);
+    else {
+      this.card = new RefCard({
+        now: () => this.entry(this.main.state.field(model).session?.fields[at]),
+        change: (c, event) => this.apply([c], event), undo: () => undo(this.main), redo: () => redo(this.main),
+      });
+      this.dom.append(this.card.dom);
+    }
+    const flip = el("button", "act", this.code ? "Show as a form" : "Show as code");
+    flip.type = "button"; flip.onclick = () => { this.code = !this.code; this.build(this.main.state.field(model).session!); this.focus(); };
+    const more = el("button", "act", "Add or remove works");
+    more.type = "button"; more.onclick = () => this.desk.works(more, this.keys(s), (keys, bib) => {
+      const n = this.main.state.field(model).session, src = n && this.main.state.sliceDoc(n.from, n.to), k = (src?.lastIndexOf("{") ?? -1) + 1;
+      if (n && src && k && keys.length) { this.apply([...(bib ? [bib] : []), { from: n.from + k, to: n.from + src.lastIndexOf("}"), insert: keys.join(",") }], "input"); this.pick = keys.length - 1; this.focus(); }
+    });
+    this.dom.append(el("p", "p-foot", ...(s.kind === "cite" ? [more] : []), flip));
+    if (s.kind === "cite") { this.dom.append(el("div", "p-label", "In the text")); this.source(s, 0); }
+  }
 
   private build(s: Session) {
     this.destroy();
@@ -64,10 +118,64 @@ export class Panel {
     this.dom.replaceChildren(el("div", "p-head", el("span", "", s.title), esc));
     this.dom.dataset.kind = s.kind;
     this.dom.setAttribute("aria-label", s.title);
-    if (s.kind === "figure") { const c = el("div", "p-controls"); this.dom.append(c); this.controls = this.figure(c); }
-    s.fields.forEach((f, i) => {
-      if (f.label && s.fields.length > 1) this.dom.append(el("div", "p-label", f.label));
-      const v = new EditorView({
+    this.form = this.code ? null : this.make(s);
+    if (this.form) this.dom.append(this.form.dom);
+    else if ((s.kind === "cite" || s.kind === "refs") && s.fields.some((f) => this.entry(f))) this.references(s);
+    else s.fields.forEach((f, i) => { if (f.label && s.fields.length > 1) this.dom.append(el("div", "p-label", f.label)); this.source(s, i); });
+    if (this.fits(s)) {
+      this.flip = el("button", "act", this.form ? "Show as code" : "Show as a form");
+      this.flip.type = "button"; this.flip.onclick = () => { this.code = !!this.form; this.build(this.main.state.field(model).session!); this.focus(); };
+      this.dom.append(el("p", "p-foot", this.flip));
+    }
+    this.status = el("p", "p-note");
+    this.status.setAttribute("role", "status");
+    this.dom.append(this.status);
+    this.dom.hidden = false;
+  }
+  /** Whether there is a form that can show this element faithfully. */
+  private fits(s: Session): boolean {
+    const src = this.main.state.sliceDoc(s.from, s.to);
+    switch (s.kind) {
+      case "math": case "display": return !!shell(src);
+      case "note": return /^\\footnote\{/.test(src);
+      case "table": return !!readGrid(src);
+      case "figure": return !!readPlot(src) || !!readPicture(src);
+      case "ref": return !/\{[^}]*,[^}]*\}\s*$/.test(src);
+      default: return false;
+    }
+  }
+  private make(s: Session): Form | null {
+    if (!this.fits(s)) return null;
+    const text = () => this.main.state.doc.toString(), session = () => this.main.state.field(model).session ?? s;
+    const host: Host = {
+      src: () => this.main.state.sliceDoc(session().from, session().to), doc: () => this.main.state.field(model).doc,
+      put: (next, event = "input", packages = []) => {
+        const at = session().from, src = host.src(), n = need(text(), host.doc(), packages);
+        let a = 0, b = 0;
+        while (a < src.length && a < next.length && src[a] === next[a]) a++;
+        while (b < src.length - a && b < next.length - a && src.at(-1 - b) === next.at(-1 - b)) b++;
+        const own = next === src ? [] : [{ from: at + a, to: at + src.length - b, insert: next.slice(a, next.length - b) }];
+        if (own.length || n.change) this.apply([...(n.change ? [n.change] : []), ...own], event);
+        if (n.added.length) this.desk.added(n.added);
+      },
+      undo: () => undo(this.main), redo: () => redo(this.main), done: () => closePanel(this.main),
+    };
+    const shop = { text, picture: this.desk.picture }, src = host.src();
+    switch (s.kind) {
+      case "math": case "display": return new MathForm(host, s.kind === "display");
+      case "note": return new NoteForm(host);
+      case "table": return new TableForm(host, shop);
+      case "figure": return readPlot(src) ? new GraphForm(host) : new PictureForm(host, shop);
+      case "ref": return new RefForm(host, shop, (t) => {
+        const at = session().from, now = host.src(), k = now.lastIndexOf("{") + 1, label = t.label ?? t.fresh!.label;
+        this.apply([...(t.fresh ? [{ from: t.fresh.at, to: t.fresh.at, insert: `\\label{${label}}` }] : []), { from: at + k, to: at + now.lastIndexOf("}"), insert: label }], "input");
+        closePanel(this.main);
+      });
+      default: return null;
+    }
+  }
+  private source(s: Session, i: number) {
+      const f = s.fields[i], v = new EditorView({
         state: EditorState.create({ doc: this.main.state.sliceDoc(f.from, f.to), extensions: [
           tokens, EditorView.lineWrapping, EditorState.tabSize.of(2),
           EditorView.contentAttributes.of({ "aria-label": `${s.title}${f.label ? `, ${f.label.toLowerCase()}` : ""}, LaTeX` }),
@@ -76,12 +184,7 @@ export class Panel {
         ] }),
         parent: this.dom,
       });
-      this.views.push(v);
-    });
-    this.status = el("p", "p-note");
-    this.status.setAttribute("role", "status");
-    this.dom.append(this.status);
-    this.dom.hidden = false;
+      this.views.push({ i, v });
   }
 
   /** Copies an edit made here into the document, touching only the characters that changed. */
@@ -98,7 +201,8 @@ export class Panel {
     this.main.dispatch({ changes: set, selection: keep, annotations: fromPanel.of(true), userEvent });
   }
   private sync(s: Session) {
-    this.views.forEach((v, i) => {
+    this.card?.sync(); this.picks?.();
+    this.views.forEach(({ i, v }) => {
       const f = s.fields[i];
       if (!f) return;
       const want = this.main.state.sliceDoc(f.from, f.to), have = v.state.doc.toString();
@@ -108,7 +212,7 @@ export class Panel {
       while (b < want.length - a && b < have.length - a && want.at(-1 - b) === have.at(-1 - b)) b++;
       v.dispatch({ changes: { from: a, to: have.length - b, insert: want.slice(a, want.length - b) }, annotations: synced.of(true) });
     });
-    this.controls?.(readPlot(this.main.state.sliceDoc(s.from, s.to)));
+    if (this.form && !this.form.sync()) { this.code = true; const on = this.focused; this.build(s); if (on) this.focus(); }
   }
   private report(s: Session) {
     let t = s.note ?? "", bad = false;
@@ -120,49 +224,20 @@ export class Panel {
     this.status.classList.toggle("bad", bad);
   }
 
-  private figure(box: HTMLElement) {
-    const edit = (f: (src: string, p: Plot) => Change | null) => {
-      const s = this.main.state.field(model).session;
-      if (!s) return;
-      const src = this.main.state.sliceDoc(s.from, s.to), p = readPlot(src), c = p && f(src, p);
-      if (c) this.apply([{ from: s.from + c.from, to: s.from + c.to, insert: c.insert }], "input.control");
-    };
-    const range = el("input"), rangeText = el("span");
-    range.type = "range";
-    range.oninput = () => edit((src, p) => setOption(src, p.opts, p.axis.from + "\\begin{axis}".length, "xmax", range.value));
-    const row = el("label", "p-row", rangeText, range), checks = el("div");
-    const s0 = this.main.state.field(model).session!, first = readPlot(this.main.state.sliceDoc(s0.from, s0.to));
-    let count = -1;
-    const show = (p: Plot | null) => {
-      box.hidden = !p;
-      if (!p) return;
-      const step = Number((10 ** Math.floor(Math.log10((p.dataMax - p.dataMin) / 10))).toPrecision(3));
-      range.min = String(Number((p.xmin + step).toPrecision(6))); range.max = String(Math.max(p.dataMax, p.xmax)); range.step = String(step);
-      range.value = String(p.xmax);
-      rangeText.textContent = `Up to ${p.xmax}`;
-      range.setAttribute("aria-label", `Right-hand end of the horizontal axis${p.xlabel ? `, ${p.xlabel}` : ""}`);
-      if (p.series.length !== count) {
-        count = p.series.length;
-        const check = (name: string, on: (yes: boolean) => void) => { const i = el("input"); i.type = "checkbox"; i.onchange = () => on(i.checked); checks.append(el("label", "p-row check", i, el("span", "", name))); };
-        checks.replaceChildren();
-        p.series.forEach((_, k) => check("", (yes) => edit((src, q) => setOption(src, q.series[k].opts, q.series[k].at, "draw", yes ? null : "none"))));
-        check("Grid lines", (yes) => edit((src, q) => setOption(src, q.opts, q.axis.from + "\\begin{axis}".length, "grid", yes ? "major" : "none")));
-      }
-      checks.querySelectorAll("label").forEach((l, k) => {
-        const q = p.series[k];
-        l.querySelector("input")!.checked = q ? !q.hidden : p.grid;
-        if (q) l.querySelector("span")!.textContent = q.name || `Series ${k + 1}`;
-      });
-    };
-    box.append(row, checks);
-    show(first);
-    return show;
-  }
-
   /** Lines the column up with the thing it describes. */
-  place() { this.main.requestMeasure({ key: "panel", read: () => this.top(), write: (t) => this.move(t) }); }
+  place() { this.main.requestMeasure({ key: "panel", read: () => { if (this.unfit) this.fit(); return this.top(); }, write: (t) => this.move(t) }); }
   /** Same, before the next frame, so focusing the column can never scroll the page. */
-  private placeNow() { this.move(this.top()); }
+  private placeNow() { if (this.unfit) this.fit(); this.move(this.top()); }
+  /** Lifts the column so its foot is in the window, as far as the top bar allows. */
+  private fit() {
+    this.shift = 0;
+    const at = this.top();
+    if (at === null || getComputedStyle(this.dom).position === "fixed") return;
+    const y = at + this.dom.parentElement!.getBoundingClientRect().top;
+    if (y < 0 || y > innerHeight) return; // the page is still on its way there
+    this.unfit = false;
+    this.shift = y - Math.max(TOP, Math.min(y, innerHeight - this.dom.offsetHeight - 20));
+  }
   private move(top: number | null) { if (top !== null) this.dom.style.setProperty("--top", `${Math.max(0, Math.round(top))}px`); }
   private top(): number | null {
     const v = this.main, s = v.state.field(model).session;
@@ -170,6 +245,6 @@ export class Panel {
     let n: Element | null | undefined = v.contentDOM.querySelector(".o.open");
     if (s.key) n = v.contentDOM.querySelector(`.ref-entry[data-key="${CSS.escape(s.key)}"]`) ?? n;
     if (s.kind === "heading") { const at = v.domAtPos(s.fields[0].from).node; n = (at instanceof Element ? at : at.parentElement)?.closest(".cm-line")?.querySelector(".t-h1, .t-h2, .t-h3, .t-h4"); }
-    return n ? n.getBoundingClientRect().top - this.dom.parentElement!.getBoundingClientRect().top : null;
+    return n ? n.getBoundingClientRect().top - this.dom.parentElement!.getBoundingClientRect().top - this.shift : null;
   }
 }

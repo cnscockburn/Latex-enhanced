@@ -68,3 +68,26 @@ export function picture(name: string, share: number | null): HTMLElement {
   if (!folder) missing(); else if (pics.has(name)) show(pics.get(name)!); else void load(name).then(show);
   return box;
 }
+
+/** `name` is what to write in the paper; `show` the version quickest to draw. */
+export interface Picture { name: string; show: string }
+/** The pictures in the paper's folder, once each however many formats they come in. */
+export async function gallery(root: string): Promise<Picture[] | null> {
+  if (!folder?.pictures) return null;
+  const forms = new Map<string, string[]>(), own = root.replace(/\.tex$/i, "");
+  for (const p of await folder.pictures()) { const stem = p.replace(/\.\w+$/, ""); if (stem !== own && p.startsWith(base && `${base}/`)) forms.set(stem, [...(forms.get(stem) ?? []), p.slice(base ? base.length + 1 : 0)]); }
+  return [...forms.values()].map((f) => ({ name: f.find((x) => /\.pdf$/i.test(x)) ?? f[0], show: f.find((x) => !/\.pdf$/i.test(x)) ?? f[0] })).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+}
+/** Copies a picture into the folder the others are in. Never replaces a file. */
+export async function keepPicture(f: File, root: string): Promise<string> {
+  const m = /^(.*)\.(png|jpe?g|pdf)$/i.exec(f.name);
+  if (!m) throw new Error("LaTeX can use PNG, JPEG and PDF pictures.");
+  const n = new Map<string, number>();
+  for (const p of (await gallery(root)) ?? []) { const d = p.name.includes("/") ? p.name.slice(0, p.name.lastIndexOf("/")) : ""; n.set(d, (n.get(d) ?? 0) + 1); }
+  const dir = [...n].sort((a, b) => b[1] - a[1])[0]?.[0] ?? "figures", stem = m[1].normalize("NFKD").replace(/[^\w-]+/g, "-").replace(/^-+|-+$/g, "") || "picture", b = new Uint8Array(await f.arrayBuffer());
+  for (let i = 1; i < 100; i++) {
+    const name = `${dir ? `${dir}/` : ""}${stem}${i > 1 ? `-${i}` : ""}.${m[2].toLowerCase()}`;
+    if (await folder!.add!(join(base, name), b)) { waiting.delete(name); pics.delete(name); return name; }
+  }
+  throw new Error("There are already many pictures with this name.");
+}

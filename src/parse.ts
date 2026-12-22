@@ -647,6 +647,8 @@ export function parse(s: string, hole?: Hole, base?: Doc): Doc {
     if (!blank(p)) { p = lineEnd(p) + 1; continue; }
     const run: number[] = [];
     while (p < d.bodyTo && blank(p)) { run.push(p); p = lineEnd(p) + 1; }
+    // The one empty line of a new quotation or theorem is there to be written on.
+    if (run.length === 1 && /^\s*\\begin\{(?!document)/.test(s.slice(lineStart(run[0] - 1), run[0])) && /^\s*\\end\{(?!document)/.test(s.slice(p, lineEnd(p)))) continue;
     // In a run of blank lines the first and last are spacing; any between are empty paragraphs.
     run.forEach((g, i) => { if (i === 0 || (i === run.length - 1 && p < d.bodyTo)) d.gaps.push(g); });
   }

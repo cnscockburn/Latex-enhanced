@@ -1,5 +1,7 @@
 /** Reads .bib files. Positions are kept so an entry can be edited where it lives. */
-export interface Entry { key: string; type: string; from: number; to: number; fields: Record<string, string> }
+export interface Entry { key: string; type: string; from: number; to: number; fields: Record<string, string>; spans: Record<string, FieldSpan> }
+/** Where a field is written. `from` to `to` is inside its brackets or quotes; with `how` empty (a bare word, or pieces joined by #) it is all of it. */
+export interface FieldSpan { at: number; from: number; to: number; end: number; how: "{" | '"' | "" }
 
 function group(s: string, i: number): number {
   let depth = 0;
@@ -24,13 +26,16 @@ export function readBib(s: string): Entry[] {
     if (type === "comment" || type === "preamble") continue;
     let i = open + 1, key = "";
     if (type !== "string") { const k = /^\s*([^,\s}]+)\s*,?/.exec(s.slice(i, end)); if (!k) continue; key = k[1]; i += k[0].length; }
-    const fields: Record<string, string> = {};
+    const fields: Record<string, string> = {}, spans: Record<string, FieldSpan> = {};
     for (;;) {
       const f = /^[\s,]*([\w-]+)\s*=\s*/.exec(s.slice(i, end - 1));
       if (!f) break;
+      const at = i + f[0].search(/[\w-]/);
       i += f[0].length;
-      let value = "";
+      const start = i;
+      let value = "", pieces = 0;
       for (;;) {
+        pieces++;
         if (s[i] === "{") { const e = group(s, i); if (e < 0) { i = end; break; } value += s.slice(i + 1, e - 1); i = e; }
         else if (s[i] === '"') { let e = i + 1, d = 0; while (e < end && (s[e] !== '"' || d)) { if (s[e] === "\\") e++; else if (s[e] === "{") d++; else if (s[e] === "}") d--; e++; } value += s.slice(i + 1, e); i = e + 1; }
         else { const w = /^[^\s,#}]+/.exec(s.slice(i, end))?.[0]; if (!w) break; value += strings[w.toLowerCase()] ?? w; i += w.length; }
@@ -38,9 +43,11 @@ export function readBib(s: string): Entry[] {
         if (!join) break;
         i += join[0].length;
       }
+      const whole = pieces === 1 && (s[start] === "{" || s[start] === '"');
       fields[f[1].toLowerCase()] = value.replace(/\s+/g, " ").trim();
+      spans[f[1].toLowerCase()] = whole ? { at, from: start + 1, to: i - 1, end: i, how: s[start] as "{" } : { at, from: start, to: i, end: i, how: "" };
     }
-    if (type === "string") { for (const k in fields) strings[k] = fields[k]; } else out.push({ key, type, from: m.index, to: end, fields });
+    if (type === "string") { for (const k in fields) strings[k] = fields[k]; } else out.push({ key, type, from: m.index, to: end, fields, spans });
   }
   lastText = s; last = out;
   return out;
@@ -53,7 +60,7 @@ export function names(s: string): Name[] {
   for (let i = 0; i < s.length; i++) { if (s[i] === "{") d++; else if (s[i] === "}") d--; else if (!d && /^\sand\s/i.test(s.slice(i, i + 5))) { out.push(s.slice(a, i)); a = i + 5; i += 4; } }
   out.push(s.slice(a));
   return out.map((n) => n.trim()).filter(Boolean).map((n) => {
-    if (n.startsWith("{")) return { first: "", last: n };
+    if (n.startsWith("{") && group(n, 0) === n.length) return { first: "", last: n };
     const c = n.split(/\s*,\s*/);
     if (c.length > 1) return { last: c[0], first: c[c.length - 1] };
     const w = n.split(" ");

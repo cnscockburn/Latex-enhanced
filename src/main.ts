@@ -10,14 +10,17 @@ import "./temml.css";
 import "./style.css";
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import { closePanel, currentRegion, extensions, fileAt, insert, model, onFocusPanel, quietly, style } from "./editor";
+import { Adder, adding } from "./add";
+import { closePanel, currentRegion, extensions, fileAt, model, onFocusPanel, quietly, style } from "./editor";
 import { askFolder, download, encode, open, recents, remember, reopen, save, type Opened, type Place, type Recent } from "./file";
-import { prepare, setFolder } from "./images";
+import { gallery, keepPicture, prepare, setFolder } from "./images";
 import { assemble, takeApart, type Part } from "./project";
 import { regionAt } from "./parse";
 import { Palette, type Item } from "./palette";
+import { PaperMap } from "./map";
 import { Panel } from "./panel";
-import { el, richText, tightenRoots } from "./render";
+import { el, paintRefs, richText, tightenRoots } from "./render";
+import { checkAll, onChecked } from "./crossref";
 import sample from "./sample.tex?raw";
 
 const page = document.querySelector<HTMLElement>("#page")!, margin = document.querySelector<HTMLElement>("#margin")!;
@@ -39,9 +42,9 @@ const set = (s: Partial<typeof defaults>) => { settings = { ...settings, ...s };
 dark.addEventListener("change", applySettings);
 
 // --- the paper and its files ---
-interface Open { root: string; place: Place | null; handle: Opened["handle"]; parts: Map<string, Part> }
+interface Open { root: string; place: Place | null; handle: Opened["handle"]; parts: Map<string, Part>; missing: string[] }
 const plain = { bom: false, crlf: false };
-let paper: Open = { root: "pendulum.tex", place: null, handle: null, parts: new Map() };
+let paper: Open = { root: "pendulum.tex", place: null, handle: null, parts: new Map(), missing: [] };
 let savedDoc = "", dirty = false, hush = 0;
 function say(t: string, bad = false) {
   note.textContent = t; note.classList.toggle("bad", bad); note.classList.toggle("on", !!t);
@@ -62,7 +65,7 @@ const leave = () => !dirty || confirm(`Leave ${paper.root} without saving your c
 
 async function load(root: string, bytes: Uint8Array, place: Place | null, handle: Opened["handle"] = null) {
   const p = await assemble(root, bytes, place);
-  paper = { root, place, handle, parts: p.parts };
+  paper = { root, place, handle, parts: p.parts, missing: p.missing };
   savedDoc = p.doc; touched = false; pinned = null; outlineKey = "";
   setFolder(place, root);
   const state = EditorState.create({ doc: p.doc, extensions: all });
@@ -147,7 +150,7 @@ addEventListener("beforeunload", (e) => { if (dirty) e.preventDefault(); });
 
 // --- editor ---
 let touched = false;
-const all = [extensions(), EditorView.updateListener.of((u) => {
+const all = [adding, extensions(), EditorView.updateListener.of((u) => {
   if (u.docChanged) markDirty();
   if (u.docChanged) { pinned = null; if (u.view.hasFocus) page.classList.add("writing"); }
   if (u.selectionSet || u.docChanged) touched ||= u.view.hasFocus || panel.focused;
@@ -155,9 +158,15 @@ const all = [extensions(), EditorView.updateListener.of((u) => {
   else if (u.geometryChanged) panel.place();
 })];
 const view = new EditorView({ state: EditorState.create({ doc: "", extensions: all }), parent: document.querySelector("#editor")! });
-const panel = new Panel(view);
+const adder = new Adder(view, { pictures: () => gallery(paper.root), get keep() { return paper.place?.add ? (f: File) => keepPicture(f, paper.root) : null; }, findFolder: () => void attempt(findFolder), say });
+const panel = new Panel(view, {
+  picture: (from, now, done) => adder.pickPicture(() => from.getBoundingClientRect(), now, done),
+  works: (from, now, done) => adder.pickWorks(() => from.getBoundingClientRect(), now, done, "", () => from.focus({ preventScroll: true })),
+  added: (p) => say(`Added ${p.join(" and ")} to the document setup`),
+});
 margin.append(panel.dom);
-onFocusPanel(() => { touched = true; panel.update(); panel.focus(); refresh(); keepClear(); });
+onChecked(() => { paintRefs(view.contentDOM, view.state.field(model).doc); panel.judged(); view.requestMeasure(); });
+onFocusPanel((fresh) => { touched = true; panel.update(); panel.focus(fresh); refresh(); keepClear(); });
 
 /** In a narrow window the column sits along the bottom: scroll whatever it edits out from under it. */
 function keepClear() {
@@ -191,7 +200,7 @@ function refresh(redo = false) {
   const { doc, session } = view.state.field(model);
   panel.update();
   page.classList.toggle("reading", !!session);
-  const active = settings.fade && touched && (view.hasFocus || panel.focused), r = Math.min(here(), doc.regions.length - 1), path = doc.regions[r].path;
+  const active = settings.fade && touched && (view.hasFocus || panel.focused || adder.open), r = Math.min(here(), doc.regions.length - 1), path = doc.regions[r].path;
   page.classList.toggle("focusing", active);
   const rule = active ? `#page.focusing .cm-content [data-r]:not([data-r="${r}"]){color:var(--fade);--num:var(--fade)}${path.map((p) => `#page.focusing .cm-content .h[data-r="${p}"]`).join()}{color:var(--ink);--num:var(--accent)}` : "";
   if (focusRule.textContent !== rule) focusRule.textContent = rule;
@@ -234,7 +243,7 @@ function jump(i: number) {
   refresh();
 }
 // Moving by hand lets go of the section last jumped to.
-for (const e of ["wheel", "touchmove", "mousedown", "keydown"]) addEventListener(e, (x) => { if (!(x.target as Element).closest?.(".palette, #outline")) pinned = null; }, { passive: true, capture: true });
+for (const e of ["wheel", "touchmove", "mousedown", "keydown"]) addEventListener(e, (x) => { if (!(x.target as Element).closest?.(".palette, .pop, #outline")) pinned = null; }, { passive: true, capture: true });
 let waiting = false;
 addEventListener("scroll", () => { if (!waiting) { waiting = true; requestAnimationFrame(() => { waiting = false; refresh(); }); } }, { passive: true });
 addEventListener("pointermove", () => page.classList.remove("writing"), { passive: true });
@@ -250,20 +259,19 @@ const sections = (group?: string): Item[] => {
 };
 function commands(): Item[] {
   const { doc } = view.state.field(model);
-  const put = (name: string, text: string, own: boolean, caret?: number): Item => ({ group: "Insert", name: `Insert ${name}`, title: () => document.createTextNode(name[0].toUpperCase() + name.slice(1)), run: () => insert(view, text, own, caret) });
   const look = (name: string, s: Partial<typeof defaults>): Item => ({ group: "Look", name, run: () => set(s) });
   return [
     ...sections("Go to"),
-    put("equation", "\\begin{equation}\n  x = y\n\\end{equation}", true), put("inline maths", "$x$", false),
-    put("citation", `\\cite{${doc.cited[0] ?? doc.bib.keys().next().value ?? "key"}}`, false), put("footnote", "\\footnote{Note.}", false),
-    put("section", "\\section{}", true, 9), put("subsection", "\\subsection{}", true, 12), put("subsubsection", "\\subsubsection{}", true, 15),
-    put("list", "\\begin{itemize}\n  \\item \n\\end{itemize}", true, 24), put("numbered list", "\\begin{enumerate}\n  \\item \n\\end{enumerate}", true, 26),
     { group: "Style", name: "Bold", hint: "Ctrl B", run: () => { style("textbf")(view); } },
     { group: "Style", name: "Emphasis", hint: "Ctrl I", run: () => { style("emph")(view); } },
+    ...(doc.cited.some((k) => doc.bib.get(k)?.entry) ? [{ group: "References", name: "Check every DOI with Crossref", run: () => { toRefs(); void checkAll(doc.cited.flatMap((k) => doc.bib.get(k)?.entry ?? [])); } }] : []),
+    ...(doc.files.length + doc.tails.length ? [{ group: "Paper", name: "See the paper’s files", run: showMap }] : []),
     ...fileCommands(),
+    ...doc.files.map((f): Item => ({ group: "Files", name: f.path, deep: true, run: () => goTo(f.path, f.open) })),
     ...(["auto", "light", "dark"] as const).filter((t) => t !== settings.theme).map((t) => look(t === "auto" ? "Match system theme" : `${t === "light" ? "Light" : "Dark"} theme`, { theme: t })),
     look(settings.fade ? "Turn off focus fading" : "Turn on focus fading", { fade: !settings.fade }), look(settings.contrast ? "Standard contrast" : "High contrast", { contrast: !settings.contrast }),
     look("Larger text", { size: Math.min(28, settings.size + 1) }), look("Smaller text", { size: Math.max(15, settings.size - 1) }),
+    ...adder.things().map((t): Item => ({ group: "Add, or type / in the text", name: `Add insert ${t.name} ${t.also}`, title: () => document.createTextNode(t.name), run: () => t.run("") })),
   ];
 }
 const fileCommands = (): Item[] => [
@@ -272,13 +280,26 @@ const fileCommands = (): Item[] => [
   { group: "Paper", name: "Open a paper’s folder…", hint: "Ctrl Shift O", run: () => void attempt(openFolder) },
   { group: "Paper", name: "Open a single file…", hint: "Ctrl O", run: () => void attempt(openFile) },
 ];
+/** The file you are in. */
+function fileNow(): string {
+  const at = touched && caretShown() ? view.state.selection.main.head : view.lineBlockAtHeight(Math.max(0, TOP + 70 - view.documentTop)).to;
+  return fileAt(view.state.field(model).doc, at) ?? paper.root;
+}
+const others = async (): Promise<Item[]> => (await recents()).filter((r) => !(r.root === paper.root && r.dir.name === paper.place?.name)).map((r) => ({ group: "Recent", name: `${r.dir.name} / ${r.root}`, run: () => void attempt(() => openRecent(r)) }));
+const map = new PaperMap(() => view.focus());
+function showMap() {
+  const { doc } = view.state.field(model);
+  map.show({
+    doc, text: view.state.doc.toString(), root: paper.root, name: paper.place?.name ?? paper.root, missing: paper.missing, now: fileNow(), edited: new Set(dirty ? changed().map(([p]) => p) : []),
+    go: (x) => { if (x.kind === "bib") toRefs(); else if (x.kind === "setup") { const o = doc.objs.find((q) => q.kind === "preamble"); if (o) scrollTo(0, 0); } else goTo(x.path, x.at); },
+    actions: [{ name: "Save", hint: "Ctrl+S", run: () => void saveFile() }, { name: "Open another paper", run: () => void opening() }],
+  });
+}
+const opening = async () => palette.show("Open a paper", [...fileCommands().slice(2), ...(await others())]);
 async function paperMenu() {
-  const { doc } = view.state.field(model), edited = new Set(dirty ? changed().map(([p]) => p) : []);
-  const at = touched && caretShown() ? view.state.selection.main.head : view.lineBlockAtHeight(Math.max(0, TOP + 70 - view.documentTop)).to, now = fileAt(doc, at) ?? paper.root;
-  const files = [{ path: paper.root, open: doc.bodyFrom }, ...doc.files].map((f): Item => ({ group: "Files in this paper", name: f.path, hint: edited.has(f.path) ? "Edited" : undefined, current: f.path === now, run: () => goTo(f.path, f.open) }));
-  const bibs = doc.tails.map((f): Item => ({ group: "Files in this paper", name: f.path, hint: edited.has(f.path) ? "Edited" : undefined, run: () => { const o = doc.objs.find((x) => x.kind === "refs"); if (o) view.dispatch({ effects: EditorView.scrollIntoView(o.from, { y: "start", yMargin: 20 }) }); } }));
-  const old = (await recents()).filter((r) => !(r.root === paper.root && r.dir.name === paper.place?.name)).map((r): Item => ({ group: "Recent", name: `${r.dir.name} / ${r.root}`, run: () => void attempt(() => openRecent(r)) }));
-  palette.show("Find a file or action", [...(files.length + bibs.length > 1 ? [...files, ...bibs] : []), ...fileCommands(), ...old], document.querySelector<HTMLElement>("#paper"));
+  const { doc } = view.state.field(model);
+  if (doc.files.length + doc.tails.length) showMap();
+  else palette.show("Find an action", [...fileCommands(), ...(await others())], document.querySelector<HTMLElement>("#paper"));
 }
 function goTo(path: string, open: number) {
   const { doc } = view.state.field(model), f = doc.files.find((x) => x.path === path), i = f ? doc.regions.findIndex((r, k) => k > 0 && r.from >= f.open && r.from < f.close) : -1;
@@ -286,6 +307,7 @@ function goTo(path: string, open: number) {
   if (path === paper.root) { scrollTo(0, 0); return; }
   touched = true; view.dispatch({ selection: { anchor: open }, effects: EditorView.scrollIntoView(open, { y: "start", yMargin: 20 }) });
 }
+function toRefs() { const o = view.state.field(model).doc.objs.find((x) => x.kind === "refs"); if (o) view.dispatch({ effects: EditorView.scrollIntoView(o.from, { y: "start", yMargin: 20 }) }); }
 const showCommands = () => palette.show("Search commands and sections", commands());
 document.querySelector<HTMLElement>("#commands")!.onclick = showCommands;
 document.querySelector<HTMLElement>("#paper")!.onclick = () => void paperMenu();
@@ -303,4 +325,4 @@ document.fonts.ready.then(() => { tightenRoots(view.contentDOM); view.requestMea
 
 applySettings();
 void load("pendulum.tex", new TextEncoder().encode(sample.replaceAll("\r\n", "\n")), null);
-if (import.meta.env.DEV) Object.assign(window, { view, model, openPlace: async (place: Place, root: string) => load(root, (await place.read(root))!, place) });
+if (import.meta.env.DEV) Object.assign(window, { view, model, adder, openPlace: async (place: Place, root: string) => load(root, (await place.read(root))!, place) });

@@ -7,6 +7,7 @@ import { Annotation, EditorSelection, EditorState, Prec, StateEffect, StateField
 import { Decoration, drawSelection, EditorView, keymap, WidgetType, type Command, type DecorationSet } from "@codemirror/view";
 import { MARKS } from "./project";
 import { parse, regionAt, wrapAt, type Doc, type Hole, type Obj, type Span, type Wrap } from "./parse";
+import type { Change } from "./plot";
 import { drawObj, el, objName, tightenRoots } from "./render";
 
 export interface Field extends Span { label: string }
@@ -114,9 +115,9 @@ function draw(lines: Text, d: Doc, session: Session | null): Pick<Model, "deco" 
   for (const h of d.hides) {
     replace(h.from, h.to, h.bullet !== undefined ? new TextWidget(h.bullet, "bullet") : h.text !== undefined ? new TextWidget(h.text, h.cls ? `${h.cls}${h.block ? " blk" : ""}` : h.text === "↵" ? "brk" : "") : undefined, h.block);
     covered.push(h);
-    // Keeps “18%” and the like on one line.
+    // Keeps “18%”, “paper’s” and the like on one line.
     const lead = h.text && h.text !== "↵" && h.text.trim() ? /[\w.]+$/.exec(text.slice(Math.max(0, h.from - 12), h.from)) : null;
-    if (lead) all.push(Decoration.mark({ class: "keep", inclusive: true }).range(h.from - lead[0].length, h.to));
+    if (lead) all.push(Decoration.mark({ class: "keep", inclusive: true }).range(h.from - lead[0].length, h.to + (h.text !== "’" ? 0 : /^[a-zA-Z]{1,12}/.exec(text.slice(h.to, h.to + 12))?.[0].length ?? 0)));
   }
   for (const j of d.joins) { replace(j.from, j.to, new TextWidget(" ", "join")); covered.push(j); }
   for (const c of d.code) mark(c.from, c.to, "code");
@@ -133,7 +134,7 @@ function draw(lines: Text, d: Doc, session: Session | null): Pick<Model, "deco" 
     while (r + 1 < d.regions.length && d.regions[r + 1].from <= lines.line(n).to) r++;
     if (reach >= p) continue; // drawn as part of an earlier line
     const w = heads.get(p);
-    all.push(Decoration.line({ class: (w ? `h ${w.style}` : "") + (extra.get(p) ?? ""), attributes: { "data-r": String(r), ...(w ? { role: "heading", "aria-level": String(Number(w.style[1]) + 1) } : {}) } }).range(p));
+    all.push(Decoration.line({ class: (w ? `h ${w.style}${text.slice(w.open, w.close).trim() ? "" : " ghost"}` : "") + (extra.get(p) ?? ""), attributes: { "data-r": String(r), ...(w && !text.slice(w.open, w.close).trim() ? { "data-ghost": LEVEL[Number(w.style[1])] } : {}), ...(w ? { role: "heading", "aria-level": String(Number(w.style[1]) + 1) } : {}) } }).range(p));
   }
   return { deco: Decoration.set(all, true), atomic: Decoration.set(hidden, true) };
 }
@@ -174,8 +175,8 @@ export const model = StateField.define<Model>({
 
 // --- opening and closing the right column ---
 
-let focusPanel = () => {};
-export const onFocusPanel = (f: () => void) => { focusPanel = f; };
+let focusPanel: (fresh?: boolean) => void = () => {};
+export const onFocusPanel = (f: (fresh?: boolean) => void) => { focusPanel = f; };
 
 export function openObj(view: EditorView, o: Obj, key?: string) {
   view.dispatch({ selection: { anchor: o.from, head: o.to }, effects: key ? openKey.of({ obj: o, key }) : [] });
@@ -202,6 +203,7 @@ const mouse = EditorView.domEventHandlers({
     return true;
   },
   mousedown(e, view) {
+    if ((e.target as Element).closest?.(".act")) { e.preventDefault(); return true; }
     const hit = e.button === 0 && !e.shiftKey ? objAt(view, e.target) : null;
     if (!hit) return false;
     e.preventDefault();
@@ -323,6 +325,15 @@ const enter: Command = (view) => {
     view.dispatch({ changes: { from, to, insert: ins }, selection: { anchor: from + ins.length }, scrollIntoView: true, userEvent: "input" });
     return true;
   }
+  // Enter on an empty line at the end of a quotation or theorem leaves it.
+  const out = line.text.trim() ? null : /^\s*\\end\{(?!document|itemize|enumerate|description)[^}]*\}/.exec(state.sliceDoc(line.to, d.bodyTo));
+  if (out && line.number > 1 && !state.doc.line(line.number - 1).text.trim()) {
+    let n = line.number - 1;
+    while (n > 1 && !state.doc.line(n).text.trim()) n--;
+    const start = state.doc.line(n).to, end = line.to + out[0].length;
+    view.dispatch({ changes: [{ from: start, to: line.to }, { from: end, insert: "\n\n" }], selection: { anchor: end - (line.to - start) + 2 }, scrollIntoView: true, userEvent: "input" });
+    return true;
+  }
   let a = from, b = to;
   while (a > line.from && state.sliceDoc(a - 1, a) === " ") a--;
   while (state.sliceDoc(b, b + 1) === " ") b++;
@@ -369,7 +380,8 @@ const guard = EditorState.transactionFilter.of((tr) => {
   const line = state.doc.lineAt(from);
   if (!line.text.trim() && line.from >= d.bodyFrom) {
     // Starting to write in the space between two paragraphs makes a new one.
-    const pre = line.number > 1 && state.doc.line(line.number - 1).text.trim() ? "\n" : "", post = line.number < state.doc.lines && state.doc.line(line.number + 1).text.trim() ? "\n" : "";
+    const above = line.number > 1 ? state.doc.line(line.number - 1).text.trim() : "", below = line.number < state.doc.lines ? state.doc.line(line.number + 1).text.trim() : "";
+    const pre = above && !/^\\begin\{(?!document)[^}]*\}/.test(above) ? "\n" : "", post = below && !/^\\end\{(?!document)/.test(below) ? "\n" : "";
     if (pre || post) return redo({ from, insert: pre + text + post }, from + pre.length + text.length);
   }
   return tr;
@@ -414,28 +426,31 @@ export function extensions() {
 
 export const currentRegion = (state: EditorState) => regionAt(state.field(model).doc, state.selection.main.head);
 
-/** Puts new LaTeX on its own lines and opens it, or drops it into the sentence. */
-export function insert(view: EditorView, text: string, own: boolean, caret?: number) {
+export interface Placing { /** Put the cursor here instead of opening it. */ caret?: number; /** Changes elsewhere that go with it, such as a package. */ extra?: Change[]; /** Open it in the right column. */ open?: boolean; /** Characters before the cursor to take out. */ back?: number }
+/** Puts new LaTeX on its own lines, or drops it into the sentence, as one step to undo. */
+export function insert(view: EditorView, text: string, own: boolean, { caret, extra = [], open = true, back = 0 }: Placing = {}) {
   const { state } = view, d = state.field(model).doc;
   let { from, to } = sel(view);
-  from = Math.max(from, d.bodyFrom); to = Math.min(Math.max(to, from), d.bodyTo);
+  from = Math.max(from - back, d.bodyFrom); to = Math.min(Math.max(to, from), d.bodyTo);
   if (selected(view)) from = to = selected(view)!.dTo;
-  if (!own) { view.dispatch({ changes: { from, to, insert: text }, userEvent: "insert" }); }
-  else {
+  let pre = "", post = "";
+  if (own) {
     // after the current paragraph, never inside it
     const doc = state.doc;
     let l = doc.lineAt(from);
     if (l.text.trim()) while (l.number < doc.lines && doc.line(l.number + 1).text.trim() && !MARKS.test(doc.line(l.number + 1).text) && l.to < d.bodyTo) l = doc.line(l.number + 1);
     const list = d.lines.find((x) => x.pos === l.from && x.cls.startsWith("l-item"));
     if (list) { const e = /\\end\{(itemize|enumerate|description)\}/.exec(state.sliceDoc(l.from)); if (e) l = doc.lineAt(l.from + e.index); }
-    const pos = Math.min(l.to, d.bodyTo), pre = l.text.trim() ? "\n\n" : l.number > 1 && doc.line(l.number - 1).text.trim() ? "\n" : "";
-    const post = l.number < doc.lines && doc.line(l.number + 1).text.trim() ? "\n" : "";
-    view.dispatch({ changes: { from: pos, insert: pre + text + post }, userEvent: "insert" });
-    from = pos + pre.length;
+    from = to = Math.min(l.to, d.bodyTo);
+    pre = l.text.trim() ? "\n\n" : l.number > 1 && doc.line(l.number - 1).text.trim() ? "\n" : "";
+    post = l.number < doc.lines && doc.line(l.number + 1).text.trim() ? "\n" : "";
   }
-  if (caret !== undefined) { view.dispatch({ selection: { anchor: from + caret }, scrollIntoView: true }); view.focus(); return; }
-  const o = view.state.field(model).doc.objs.find((x) => x.from === from);
-  if (!o) return;
-  openObj(view, o);
+  const tr = state.update({ changes: [...extra, { from, to, insert: pre + text + post }], userEvent: "insert" });
+  view.dispatch(tr);
+  const at = tr.changes.mapPos(from, -1) + pre.length;
+  const o = open && caret === undefined ? view.state.field(model).doc.objs.find((x) => x.from === at) : undefined;
+  if (!o) { view.dispatch({ selection: { anchor: at + (caret ?? text.length) }, scrollIntoView: true }); view.focus(); return; }
+  view.dispatch({ selection: { anchor: o.from, head: o.to } });
+  focusPanel(true);
   if (own) view.dispatch({ effects: EditorView.scrollIntoView(o.from, { y: "nearest", yMargin: 220 }) });
 }
