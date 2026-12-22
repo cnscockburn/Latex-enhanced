@@ -13,7 +13,13 @@ import { Decoration, EditorView, ViewPlugin, type DecorationSet, type ViewUpdate
 import { undo } from "@codemirror/commands";
 import { Adder, adding } from "./add";
 import { closePanel, currentRegion, extensions, fileAt, memos, model, onFocusPanel, quietly, style } from "./editor";
-import { askFolder, download, encode, open, recents, remember, reopen, save, type Opened, type Place, type Recent } from "./file";
+import { ask } from "./ask";
+import { Starter } from "./starter";
+import { firstGap } from "./templates";
+import { asked, beforeClose, dress, inApp } from "./native";
+import { Versions } from "./versions";
+import { ago, type Version } from "./git";
+import { askFolder, canMake, decode, newFolder, download, encode, idOf, open, recents, remember, save, type Opened, type Place, type Recent } from "./file";
 import { forget, gallery, keepPicture, lost, prepare, refreshPictures, setFolder } from "./images";
 import { Library, type Shelf } from "./library";
 import { fileStem, mentions, renamed, swapped, stemOf, usesOf } from "./pictures";
@@ -47,7 +53,11 @@ function applySettings() {
   r.dataset.contrast = settings.contrast ? "high" : "";
   r.style.setProperty("--size", `${settings.size}px`);
   try { localStorage.setItem("settings", JSON.stringify(settings)); } catch { /* private window */ }
+  dressUp();
 }
+/** The window's title and frame, in the app. The first time also shows the window, so it waits for the paper. */
+let drawn = false;
+function dressUp() { if (drawn) dress(paper.place ? `${nameEl.textContent} in ${paper.place.name}` : nameEl.textContent!, document.documentElement.dataset.theme === "dark"); }
 const set = (s: Partial<typeof defaults>) => { settings = { ...settings, ...s }; applySettings(); view.requestMeasure(); refresh(); tally(); };
 dark.addEventListener("change", applySettings);
 
@@ -75,7 +85,12 @@ function changed(): [string, string][] {
   const all = takeApart(paper.root, view.state.doc.toString()), gone = [...paper.gone].filter(([p, t]) => !all.has(p) && (paper.parts.has(p) || t.trim().includes("\n")));
   return [...all, ...gone].filter(([p, t]) => paper.parts.get(p)?.text !== t);
 }
-const leave = () => !dirty || confirm(`Leave ${paper.root} without saving your changes?`);
+async function leave(): Promise<boolean> {
+  if (!dirty) return true;
+  const a = await ask(`Save ${paper.root.split("/").pop()} first?`, "It has changes that aren’t saved yet.", [["save", "Save"], ["lose", "Don’t save"], ["stay", "Go back"]]);
+  if (a === "save") { await saveFile(); return !dirty; }
+  return a === "lose";
+}
 
 async function load(root: string, bytes: Uint8Array, place: Place | null, handle: Opened["handle"] = null) {
   const p = await assemble(root, bytes, place);
@@ -99,17 +114,48 @@ async function load(root: string, bytes: Uint8Array, place: Place | null, handle
   scrollTo(0, 0);
   { const d = state.field(model).doc; begun = wordCount(state.sliceDoc(d.bodyFrom, d.bodyTo)); }
   refresh(true); tally();
-  if (place) void remember(place, root);
+  if (place) void Promise.resolve(remember(place, root)).catch(() => {});
+  drawn = true; dressUp();
+}
+/** Reads the paper from disk again, without losing your place in it. */
+async function reload() {
+  const { root, place } = paper, bytes = await place?.read(root), y = scrollY, words = begun;
+  if (!place || !bytes) return;
+  await load(root, bytes, place);
+  begun = words; tally(); scrollTo(0, y);
+}
+/** Another program, or git, may have changed the files. If nothing here is unsaved, show what is there now. */
+async function catchUp() {
+  const at = paper, doc = view.state.doc;
+  if (dirty || !at.place || at.renames.length || versions.open) return;
+  for (const p of at.parts.keys()) if (await at.place.stale(p)) {
+    if (paper !== at || view.state.doc !== doc) return;
+    await reload(); say(`${p.split("/").pop()} changed on disk, so it was read again`); return;
+  }
 }
 const attempt = (f: () => Promise<void>) => f().catch((e) => say((e as Error).message, true));
 async function openFile() {
-  if (!leave()) return;
+  if (!(await leave())) return;
   const f = await open();
-  if (f) await load(f.name, f.bytes, null, f.handle);
+  if (f) await load(f.name, f.bytes, f.place ?? null, f.handle);
 }
+/** Makes a new paper's files, in a new folder of their own, and opens it. */
+async function newPaper(files: Map<string, string>, folder: string): Promise<string | true | null> {
+  if (!(await leave())) return null;
+  const enc = new TextEncoder(), root = "main.tex";
+  if (!canMake()) { await load(root, enc.encode(files.get(root)!), null); savedDoc = ""; showDirty(true); begin(); return true; }
+  const place = await newFolder(folder);
+  if (!place) return null;
+  for (const [p, t] of files) if (!(await place.add!(p, enc.encode(t)))) return `There is already a file called ${p} there`;
+  await load(root, (await place.read(root))!, place);
+  begin();
+  return true;
+}
+/** Puts the cursor where a new paper starts. */
+function begin() { const at = firstGap(view.state.doc.toString()); if (at !== null) view.dispatch({ selection: { anchor: at }, effects: quietly.of(null) }); }
 /** The open file on its own can't reach its neighbours; the browser needs to be shown their folder. */
 async function findFolder() {
-  if (!leave()) return;
+  if (!(await leave())) return;
   const place = await askFolder(paper.handle);
   if (!place) return;
   const root = paper.handle && place.dir ? (await place.dir.resolve(paper.handle))?.join("/") : paper.root, bytes = root ? await place.read(root) : null;
@@ -117,7 +163,7 @@ async function findFolder() {
   await load(root, bytes, place);
 }
 async function openFolder() {
-  if (!leave()) return;
+  if (!(await leave())) return;
   const place = await askFolder();
   if (!place) return;
   const mains: string[] = [];
@@ -128,10 +174,10 @@ async function openFolder() {
   else palette.show(`Which paper in ${place.name}?`, mains.map((f) => ({ name: f, run: () => attempt(() => go(f)) })));
 }
 async function openRecent(r: Recent) {
-  if (!leave()) return;
-  const place = await reopen(r), bytes = await place?.read(r.root);
+  if (!(await leave())) return;
+  const place = await r.open(), bytes = await place?.read(r.root);
   if (!place) return;
-  if (!bytes) throw new Error(`${r.root} is no longer in ${r.dir.name}.`);
+  if (!bytes) throw new Error(`${r.root} is no longer in ${r.name}.`);
   await load(r.root, bytes, place);
 }
 async function saveFile(as = false) {
@@ -144,12 +190,14 @@ async function saveFile(as = false) {
       if (!r) return;
       if (paper.place) { say(`Saved a copy of ${paper.root}`); return; }
       paper.parts.set(r.name, { text, format: format(paper.root) });
-      paper = { ...paper, root: r.name, handle: r.handle };
+      paper = { ...paper, root: r.name, handle: r.handle, place: r.place ?? null };
       nameEl.textContent = document.title = r.name;
+      if (r.place) { await r.place.read(r.name); setFolder(r.place, r.name); notice.hidden = true; void Promise.resolve(remember(r.place, r.name)).catch(() => {}); }
+      dressUp();
     } else {
       const place = paper.place, stale: string[] = [];
       for (const [p] of list) if (await place.stale(p)) stale.push(p);
-      if (stale.length && !confirm(`${stale.join(", ")} changed outside this editor since you opened it. Replace those changes with yours?`)) return;
+      if (stale.length && (await ask("Replace the newer version?", `${stale.join(", ")} changed outside this editor since you opened it. Saving puts your version in its place.`, [["stop", "Don’t save"], ["mine", "Use mine"]])) !== "mine") return;
       for (const [p, text] of list) {
         const b = encode(text, format(p));
         if (!place.write) download(b, p);
@@ -165,7 +213,8 @@ async function saveFile(as = false) {
     say(done); map.again(done);
   } catch (e) { const no = `Not saved: ${(e as Error).message}`; say(no, true); map.again(no); }
 }
-addEventListener("beforeunload", (e) => { if (dirty) e.preventDefault(); });
+addEventListener("beforeunload", (e) => { if (dirty && !inApp) e.preventDefault(); });
+beforeClose(leave);
 
 // --- editor ---
 let touched = false;
@@ -326,6 +375,7 @@ function commands(): Item[] {
     ...memos(view.state, doc).map((m): Item => { const t = view.state.sliceDoc(m.open, m.to).trim() || "Empty"; return { group: "Notes to yourself", name: `${m.label} ${t}`, title: () => document.createTextNode(t), num: m.label, run: () => { touched = true; view.focus(); view.dispatch({ selection: { anchor: m.to }, effects: EditorView.scrollIntoView(m.from, { y: "center" }) }); } }; }),
     { group: "Paper", name: "See and arrange the paper’s parts", run: showMap },
     { group: "Paper", name: "Pictures: see, add, rename and swap", run: () => void library.show(shelf) },
+    ...(paper.place?.git ? [{ group: "Paper", name: "Changes: commit, history, pull and push (git)", hint: "Ctrl Shift G", run: showChanges }] : []),
     ...fileCommands(),
     ...doc.files.map((f): Item => ({ group: "Files", name: f.path, deep: true, run: () => goTo(f.path, f.open) })),
     ...(["auto", "light", "dark"] as const).filter((t) => t !== settings.theme).map((t) => look(t === "auto" ? "Match system theme" : `${t === "light" ? "Light" : "Dark"} theme`, { theme: t })),
@@ -342,14 +392,16 @@ const fileCommands = (): Item[] => [
   { group: "Paper", name: paper.place ? "Save a copy of the main file…" : "Save as…", hint: "Ctrl Shift S", run: () => void saveFile(true) },
   { group: "Paper", name: "Open a paper’s folder…", hint: "Ctrl Shift O", run: () => void attempt(openFolder) },
   { group: "Paper", name: "Open a single file…", hint: "Ctrl O", run: () => void attempt(openFile) },
+  { group: "Paper", name: "Start a new paper: templates…", ...(inApp ? { hint: "Ctrl N" } : {}), run: () => starter.show() },
 ];
 /** The file you are in. */
 function fileNow(): string {
   const at = touched && caretShown() ? view.state.selection.main.head : view.lineBlockAtHeight(Math.max(0, TOP + 70 - view.documentTop)).to;
   return fileAt(view.state.field(model).doc, at) ?? paper.root;
 }
-const others = async (): Promise<Item[]> => (await recents()).filter((r) => !(r.root === paper.root && r.dir.name === paper.place?.name)).map((r) => ({ group: "Recent", name: `${r.dir.name} / ${r.root}`, run: () => void attempt(() => openRecent(r)) }));
+const others = async (): Promise<Item[]> => (await recents()).filter((r) => !paper.place || r.id !== idOf(paper.place, paper.root)).map((r) => ({ group: "Recent", name: `${r.name} / ${r.root}`, run: () => void attempt(() => openRecent(r)) }));
 const map = new PaperMap(() => view.focus());
+const starter = new Starter(() => view.focus(), newPaper, canMake);
 // --- pictures ---
 const library = new Library(() => view.focus());
 const baseOf = () => (paper.root.includes("/") ? paper.root.slice(0, paper.root.lastIndexOf("/") + 1) : "");
@@ -431,7 +483,39 @@ async function watchPictures() {
   say(n.length === 1 ? `${n[0].split("/").pop()} updated` : `${n.length} pictures updated`);
 }
 setInterval(() => void watchPictures(), 3000);
-addEventListener("focus", () => void watchPictures());
+addEventListener("focus", () => { void watchPictures(); void catchUp().catch(() => {}); });
+// --- versions ---
+const versions = new Versions(() => view.focus());
+function showChanges() {
+  const git = paper.place?.git;
+  if (!git) return;
+  void versions.show(() => {
+    const text = view.state.doc.toString(), { doc } = view.state.field(model), texts = takeApart(paper.root, text), base = baseOf(), moved = new Set([...paper.past, ...paper.renames].flatMap((r) => [r.from, r.to]));
+    return {
+      git, name: paper.place!.name, doc, texts, unsaved: dirty ? changed().map(([p]) => p) : [], read: (p) => paper.place!.read(p),
+      ours: (p) => texts.has(p) || paper.gone.has(p) || moved.has(p) || p === ".gitignore" || (/\.(pdf|png|jpe?g)$/i.test(p) && p.startsWith(base) && usesOf(text, p.slice(base.length), doc.graphics).length > 0),
+      save: async () => { await saveFile(); return !dirty; }, reload, bringBack: (v) => attempt(() => bringBack(v)),
+      goTo: (path, near) => { const d = view.state.field(model).doc, from = [...d.files, ...d.tails].find((f) => f.path === path)?.open ?? 0, at = view.state.doc.toString().indexOf(near, from); touched = true; view.focus(); if (at >= 0) view.dispatch({ selection: { anchor: at }, effects: EditorView.scrollIntoView(at, { y: "center" }) }); },
+    };
+  });
+}
+/** Puts the paper back as it was in an earlier version. It is an ordinary edit: undo returns, and nothing on disk changes until you save. */
+async function bringBack(v: Version) {
+  const at = paper, git = at.place!.git!, root = await git.blob(v.id, at.root), lf = (b: Uint8Array) => new TextEncoder().encode(new TextDecoder().decode(b).replaceAll("\r\n", "\n"));
+  if (!root) throw new Error(`${at.root} wasn’t in that version`);
+  const p = await assemble(at.root, lf(root), { read: async (q) => { const b = await git.blob(v.id, q); return b && lf(b); } });
+  // A file it used then may still be in the folder: it is changed when you save, not made again.
+  for (const q of p.parts.keys()) if (!at.parts.has(q)) { const b = await at.place!.read(q); if (b) at.parts.set(q, decode(b)); }
+  await prepare(p.doc, view.state.field(model).doc.graphics);
+  if (paper !== at) return;
+  const now = view.state.doc.toString();
+  let a = 0, z = 0;
+  while (a < now.length && now[a] === p.doc[a]) a++;
+  while (z < now.length - a && z < p.doc.length - a && now[now.length - 1 - z] === p.doc[p.doc.length - 1 - z]) z++;
+  if (now === p.doc) { say("The paper is already as it was then"); return; }
+  view.dispatch({ changes: { from: a, to: now.length - z, insert: p.doc.slice(a, p.doc.length - z) }, filter: false, userEvent: "arrange" });
+  say(`Back to ${ago(v.when).toLowerCase()}. Undo returns; save to keep it.`);
+}
 const inPaper = () => new Set(takeApart(paper.root, view.state.doc.toString()).keys());
 function scene(): Scene {
   const { doc } = view.state.field(model), text = view.state.doc.toString(), have = inPaper(), missing = paper.missing.filter((p) => !have.has(p)), { sheets } = survey(text, doc, paper.root, missing);
@@ -451,7 +535,7 @@ function scene(): Scene {
     files: paper.place ? true : { name: "Choose the paper’s folder to use other files", run: () => void attempt(findFolder) },
     go: (x) => { if (x.kind === "bib") toRefs(); else if (x.kind === "setup") scrollTo(0, 0); else if (x.region) jump(x.region); else goTo(x.path, x.at); },
     goAt: (at) => { touched = true; view.focus(); view.dispatch({ selection: { anchor: at }, effects: EditorView.scrollIntoView(at, { y: "center" }) }); },
-    actions: [{ name: "Save", hint: "Ctrl+S", stay: true, run: () => void saveFile() }, { name: "Open another paper", run: () => void opening() }],
+    actions: [{ name: "Save", hint: "Ctrl+S", stay: true, run: () => void saveFile() }, ...(paper.place?.git ? [{ name: "Changes", hint: "Ctrl+Shift+G", run: showChanges }] : []), { name: "Open another paper", run: () => void opening() }, { name: "New paper", run: () => starter.show() }],
     move: (i, spot) => { apply(move(text, doc, sheets, i, spot), `Moved ${title(i)}`); },
     suggest: (t) => nameFor(t, paper.root, sheets, taken()).arg,
     create(t, file, spot) {
@@ -524,7 +608,7 @@ hereEl.onclick = () => palette.show("Find a section", sections(), hereEl);
 addEventListener("keydown", (e) => {
   if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
   const k = e.key.toLowerCase();
-  if (k === "k") showCommands(); else if (k === "s") void saveFile(e.shiftKey); else if (k === "o") void attempt(e.shiftKey ? openFolder : openFile); else return;
+  if (k === "k") showCommands(); else if (k === "s") void saveFile(e.shiftKey); else if (k === "o") void attempt(e.shiftKey ? openFolder : openFile); else if (k === "n" && inApp && !e.shiftKey) starter.show(); else if (k === "g" && e.shiftKey && paper.place?.git) showChanges(); else return;
   e.preventDefault();
 }, true);
 // Clicking the empty page puts the document back at rest.
@@ -533,5 +617,13 @@ page.addEventListener("mousedown", (e) => { if ((e.target as Element).matches("#
 document.fonts.ready.then(() => { tightenRoots(view.contentDOM); view.requestMeasure(); });
 
 applySettings();
-void load("pendulum.tex", new TextEncoder().encode(sample.replaceAll("\r\n", "\n")), null);
+/** The app opens the paper it was given, or the last one you had open. */
+async function start() {
+  if (inApp) try {
+    const a = await asked(), last = a ? null : (await recents())[0], place = a?.place ?? (await last?.open()), root = a?.root ?? last?.root, bytes = place && root ? await place.read(root) : null;
+    if (place && root && bytes) { await load(root, bytes, place); return; }
+  } catch (e) { setTimeout(() => say((e as Error).message, true), 100); }
+  await load("pendulum.tex", new TextEncoder().encode(sample.replaceAll("\r\n", "\n")), null);
+}
+void start();
 if (import.meta.env.DEV) Object.assign(window, { view, model, adder, openPlace: async (place: Place, root: string) => load(root, (await place.read(root))!, place) });

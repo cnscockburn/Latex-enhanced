@@ -81,7 +81,7 @@ function sessionFor(o: Obj, d: Doc, text: (r: Span) => string, key?: string): Se
     s.title = `\\${o.keys![0]}`;
     if (def) s.fields.push({ from: def.from, to: def.to, label: "Defined as" });
   } else if (o.kind === "title") {
-    s.fields = ["title", "author", "date"].flatMap((f) => { const r = d.fields.get(f); return r ? [{ ...r, label: f[0].toUpperCase() + f.slice(1) }] : []; });
+    s.fields = ["title", "author", "affiliation", "date"].flatMap((f) => { const r = d.fields.get(f); return r ? [{ ...r, label: f[0].toUpperCase() + f.slice(1) }] : []; });
     if (!s.fields.length) s.note = "Add \\title{…} to the document setup to name this paper.";
   } else if (o.kind === "refs") {
     const b = key ? d.bib.get(key) : undefined;
@@ -106,7 +106,7 @@ function draw(lines: Text, d: Doc, session: Session | null): Pick<Model, "deco" 
   for (const o of d.objs) {
     const src = text.slice(o.from, o.to), open = session && session.kind === o.kind && session.from === o.from ? session.uid : null;
     let key = `${o.kind}|${o.num ?? ""}|${o.region}|${o.block}|${src}|${outsideId}`;
-    if (o.kind === "title") key += [field("title"), field("author"), field("date")].join("|");
+    if (o.kind === "title") key += [field("title"), field("author"), field("affiliation"), field("date")].join("|");
     if (o.kind === "refs") key += d.cited.join() + [...d.bib.values()].map((b) => (b.entry ? text.slice(b.from, b.to) : "")).join("");
     replace(o.dFrom, o.dTo, new ObjWidget(o, src, key, open, d, field), o.block);
     covered.push({ from: o.dFrom, to: o.dTo });

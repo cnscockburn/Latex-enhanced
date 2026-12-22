@@ -1,4 +1,7 @@
 /** Opening and saving, keeping everything the editor did not change exactly as it was. */
+import type { Git } from "./git";
+import { chooseFile, chooseFolder, inApp, makeFolder, recentPapers, rememberPaper, saveAs } from "./native";
+
 export interface Format { bom: boolean; crlf: boolean }
 
 export function decode(bytes: Uint8Array): { text: string; format: Format } {
@@ -45,6 +48,9 @@ export interface Place {
   stamp?(path: string): Promise<number | null>;
   remove?(path: string): Promise<void>;
   dir?: DirHandle;
+  /** Where it is on disk, in the Windows app. */
+  path?: string;
+  git?: Git;
 }
 const PICTURE = /\.(pdf|png|jpe?g)$/i, SKIP = /^(\.|node_modules$|build$|dist$|out$|_minted)/i;
 export function inFolder(dir: DirHandle): Place {
@@ -81,6 +87,7 @@ export function inFolder(dir: DirHandle): Place {
   };
 }
 export async function askFolder(near?: FileHandle | null): Promise<Place | null> {
+  if (inApp) return chooseFolder();
   if (pick.showDirectoryPicker) { const d = await quiet(() => pick.showDirectoryPicker!({ mode: "readwrite", ...(near ? { startIn: near } : {}) })); return d && inFolder(d); }
   return new Promise((done) => {
     const i = document.createElement("input");
@@ -95,8 +102,20 @@ export async function askFolder(near?: FileHandle | null): Promise<Place | null>
   });
 }
 
-export interface Opened { name: string; bytes: Uint8Array; handle: FileHandle | null }
+/** Whether a new folder can be made here. */
+export const canMake = () => inApp || !!pick.showDirectoryPicker;
+/** Asks where, and makes a new folder there. It never uses one that already exists. */
+export async function newFolder(name: string): Promise<Place | null> {
+  if (inApp) return makeFolder(name);
+  const d = await quiet(() => pick.showDirectoryPicker!({ mode: "readwrite" }));
+  if (!d) return null;
+  for await (const h of d.values()) if (h.name.toLowerCase() === name.toLowerCase()) throw new Error(`There is already something called ${name} in ${d.name}. Change the title, or choose somewhere else.`);
+  return inFolder(await d.getDirectoryHandle(name, { create: true }));
+}
+
+export interface Opened { name: string; bytes: Uint8Array; handle: FileHandle | null; place?: Place }
 export async function open(): Promise<Opened | null> {
+  if (inApp) { const f = await chooseFile(); return f && { name: f.root, bytes: (await f.place.read(f.root))!, handle: null, place: f.place }; }
   if (pick.showOpenFilePicker) {
     const h = (await quiet(() => pick.showOpenFilePicker!({ types })))?.[0];
     return h ? { name: h.name, bytes: await bytesOf(await h.getFile()), handle: h } : null;
@@ -117,7 +136,8 @@ export function download(bytes: Bytes, name: string) {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 /** Saves one file on its own. Returns where it went, or null if the person cancelled. */
-export async function save(bytes: Bytes, name: string, handle: FileHandle | null, as = false): Promise<{ name: string; handle: FileHandle | null } | null> {
+export async function save(bytes: Bytes, name: string, handle: FileHandle | null, as = false): Promise<{ name: string; handle: FileHandle | null; place?: Place } | null> {
+  if (inApp) { const f = await saveAs(bytes, name, "Save as"); return f && { name: f.root, handle: null, place: f.place }; }
   let h = as ? null : handle;
   if (!h && pick.showSaveFilePicker) { h = await quiet(() => pick.showSaveFilePicker!({ suggestedName: name, types })); if (!h) return null; }
   if (h) { const w = await h.createWritable(); await w.write(bytes); await w.close(); return { name: h.name, handle: h }; }
@@ -126,13 +146,18 @@ export async function save(bytes: Bytes, name: string, handle: FileHandle | null
 }
 
 // --- papers opened before, so they can be opened again in one step ---
-export interface Recent { id: string; root: string; dir: DirHandle; when: number }
+export interface Recent { id: string; root: string; name: string; when: number; open(): Promise<Place | null> }
+interface Kept { id: string; root: string; dir: DirHandle; when: number }
 const store = async <T>(mode: IDBTransactionMode, f: (s: IDBObjectStore) => IDBRequest<T>): Promise<T | null> => {
   try {
     const db = await new Promise<IDBDatabase>((ok, no) => { const r = indexedDB.open("papers", 1); r.onupgradeneeded = () => r.result.createObjectStore("recent", { keyPath: "id" }); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
     return await new Promise<T>((ok, no) => { const r = f(db.transaction("recent", mode).objectStore("recent")); r.onsuccess = () => { ok(r.result); db.close(); }; r.onerror = () => { no(r.error); db.close(); }; });
   } catch { return null; } // private windows have nowhere to keep this
 };
-export const remember = (place: Place, root: string) => (place.dir ? store("readwrite", (s) => s.put({ id: `${place.name}/${root}`, root, dir: place.dir, when: Date.now() })) : null);
-export const recents = async (): Promise<Recent[]> => ((await store("readonly", (s) => s.getAll())) as Recent[] | null ?? []).sort((a, b) => b.when - a.when).slice(0, 5);
-export async function reopen(r: Recent): Promise<Place | null> { return (await r.dir.requestPermission({ mode: "readwrite" })) === "granted" ? inFolder(r.dir) : null; }
+export const remember = (place: Place, root: string) => (place.path ? rememberPaper(place.path, root) : place.dir ? store("readwrite", (s) => s.put({ id: idOf(place, root), root, dir: place.dir, when: Date.now() })) : null);
+export async function recents(): Promise<Recent[]> {
+  const list: Recent[] = inApp ? (await recentPapers()).map((r) => ({ id: `${r.dir}/${r.root}`, root: r.root, name: r.place.name, when: r.when, open: async () => r.place }))
+    : ((await store("readonly", (s) => s.getAll())) as Kept[] | null ?? []).map((r) => ({ id: r.id, root: r.root, name: r.dir.name, when: r.when, open: async () => ((await r.dir.requestPermission({ mode: "readwrite" })) === "granted" ? inFolder(r.dir) : null) }));
+  return list.sort((a, b) => b.when - a.when).slice(0, 6);
+}
+export const idOf = (place: Place, root: string) => `${place.path ?? place.name}/${root}`;

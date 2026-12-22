@@ -300,9 +300,10 @@ export function drawObj(o: Obj, src: string, d: Doc, field: (f: string) => strin
       if (t.length > 60) h.classList.add("long");
       h.append(richText(t, d));
       n.append(h);
-      const { people, places } = byline(field("author") ?? ""), date = field("date")?.trim();
+      const { people, places } = byline(field("author") ?? ""), from = field("affiliation"), date = field("date")?.trim();
       const line = [...people, ...(date && date !== "\\today" ? [date] : [])];
       if (line.length) { const b = el("div", "byline"); line.forEach((x, i) => b.append(...(i ? [", "] : []), richText(x, d))); n.append(b); }
+      if (from?.trim()) places.push(...from.split(/\\\\(?:\[[^\]]*\])?/).map((x) => x.trim()).filter(Boolean));
       if (places.length) { const b = el("div", "places"); places.forEach((x, i) => b.append(...(i ? ["; "] : []), richText(x, d))); n.append(b); }
       break;
     }

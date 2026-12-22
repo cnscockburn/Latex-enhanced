@@ -1,0 +1,61 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[british]{babel}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage[margin=30mm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx,booktabs}
+\usepackage[font=small,labelfont=bf,skip=6pt]{caption}
+\usepackage[hidelinks]{hyperref}
+
+\title{@title@}
+\author{@author@}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+%%example
+State the problem, what you did about it, what you found, and why it matters, in that order. A reader who stops here should still leave with the main result.
+%%end
+\end{abstract}
+
+\section{Introduction}
+
+%%example
+The familiar look of a mathematics or physics paper: Latin Modern, wide margins, and nothing to distract from the argument. It suits a preprint, and most journals will accept it as it is.
+
+Suppose we observe pairs $(x_i, y_i)$ for $i = 1, \dots, n$ and want the line that fits them best. The least squares estimate minimises
+\begin{equation}
+  L(\beta) = \sum_{i=1}^{n} \bigl( y_i - x_i^{\top}\beta \bigr)^2 ,
+\end{equation}
+and, when $X^{\top}X$ is invertible, has the closed form $\hat\beta = (X^{\top}X)^{-1}X^{\top}y$.
+
+\section{Results}
+
+\subsection{Main result}
+
+Lead with the finding, then the evidence. Table~\ref{tab:results} gives the estimates.
+
+\begin{table}[h]
+  \centering
+  \caption{Estimates with standard errors.}
+  \label{tab:results}
+  \begin{tabular}{lcc}
+    \toprule
+    Term & Estimate & Error \\
+    \midrule
+    Intercept & 1.204 & 0.031 \\
+    Slope & 0.387 & 0.012 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\section{Discussion}
+
+Say what the result changes, where it might not hold, and what should be tried next.
+%%end
+
+\end{document}

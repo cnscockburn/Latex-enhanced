@@ -201,7 +201,7 @@ export function parse(s: string, hole?: Hole, base?: Doc): Doc {
     fields: new Map(), macros: base?.macros ?? "", bodyFrom: 0, bodyTo: s.length,
   };
   const tailAt = s.indexOf(TAIL), mainEnd = tailAt < 0 ? s.length : tailAt;
-  let cur = "", curName = "Section", appendix = false, titled = false, shift = 0;
+  let cur = "", curName = "Section", appendix = false, titled = false, titleHere = false, shift = 0;
   const theorems = new Map<string, { name: string; counter: string; within: string; star: boolean }>(), tally = new Map<string, number>();
   const label = (key: string, num: string, name: string) => { d.labels.set(key, num); d.names.set(key, name); };
   const count = [0, 0, 0, 0, 0];
@@ -383,7 +383,7 @@ export function parse(s: string, hole?: Hole, base?: Doc): Doc {
         let b2 = b;
         while (s[b2] === "[" || ((!quiet || /^(minipage|multicols|spacing)/.test(env)) && s[b2] === "{")) { const n = closeBrace(s, b2, end, s[b2], s[b2] === "[" ? "]" : "}"); if (n < 0) break; b2 = n; }
         if (env === "appendices") { appendix = true; count.fill(0); }
-        if (quiet) hideLine(i, b2); else { d.code.push({ from: i, to: b2 }); hard(i, b2); }
+        if (quiet) { hideLine(i, b2); if (env === "abstract") Object.assign(d.hides.at(-1)!, { text: "Abstract", cls: "env" }); } else { d.code.push({ from: i, to: b2 }); hard(i, b2); }
         const from = b2;
         text(from, e[0], isList ? { kind: env, n: 0, depth: (list?.depth ?? 0) + 1 } : list);
         if (env === "abstract" || env === "quote" || env === "quotation")
@@ -477,7 +477,24 @@ export function parse(s: string, hole?: Hole, base?: Doc): Doc {
       const b = closeBrace(s, at, end);
       if (b > 0) { label(s.slice(at + 1, b - 1), cur, curName); hideLine(i, b); return b; }
     }
-    if (/^(title|author|date|affil|affiliation|address|email|institute|keywords)$/.test(name) && titled) {
+    // Some classes write the abstract as a command with the text inside.
+    if (name === "abstract" && s[at] === "{" && !base) {
+      const b = closeBrace(s, at, end);
+      if (b > 0) {
+        hideLine(i, at + 1); Object.assign(d.hides.at(-1)!, { text: "Abstract", cls: "env" });
+        text(at + 1, b - 1, null);
+        for (let p = lineEnd(at) + 1; p < lineStart(b - 1); p = lineEnd(p) + 1) d.lines.push({ pos: p, cls: "l-abstract" });
+        hideLine(b - 1, b); return b;
+      }
+    }
+    // A title written in the body is shown where it stands, and holds the first author and the rest.
+    if (titleHere && /^(title|author|date|affiliation)$/.test(name)) {
+      let j = at;
+      while (s[j] === "[") { const n = closeBrace(s, j, end, "[", "]"); if (n < 0) break; j = n; }
+      const b = closeBrace(s, j, end), mine = d.fields.get(name)?.from === j + 1;
+      if (b > 0 && mine) { if (name === "title") obj("title", i, b, true); else hideLine(i, b); return b; }
+    }
+    if (/^(title|author|date|affil|affiliation|address|email|institute|keywords)$/.test(name) && titled && !(titleHere && name === "author")) {
       let j = at;
       while (s[j] === "[") { const n = closeBrace(s, j, end, "[", "]"); if (n < 0) break; j = n; }
       const b = closeBrace(s, j, end);
@@ -504,7 +521,7 @@ export function parse(s: string, hole?: Hole, base?: Doc): Doc {
       const b = closeBrace(s, at, end);
       if (b > 0) { obj("note", i, b, false, { num: String(++notes) }); return b; }
     }
-    if (name === "maketitle") { obj("title", i, at, true); return at; }
+    if (name === "maketitle") { if (titleHere) hideLine(i, at); else obj("title", i, at, true); return at; }
     if (name === "item" && list) {
       let to = at, bullet = "•";
       if (s[at] === "[") { const n = closeBrace(s, at, end, "[", "]"); if (n > 0) { bullet = s.slice(at + 1, n - 1); to = n; } }
@@ -568,10 +585,11 @@ export function parse(s: string, hole?: Hole, base?: Doc): Doc {
     hardEnd.add(w);
   }
   if (!base) {
-    const made = /^[^%\n]*\\maketitle\b/m.exec(s.slice(d.bodyFrom, d.bodyTo));
+    const inside = s.slice(d.bodyFrom, d.bodyTo), made = /^[^%\n]*\\(?:maketitle\b|end\{frontmatter\})/m.exec(inside);
     titled = !!made;
+    titleHere = !!made && /^[^%\n]*\\title\s*(\[|\{)/m.test(inside.slice(0, made.index));
     const head = s.slice(0, begin ? d.bodyFrom : 0), front = s.slice(0, begin ? d.bodyFrom + (made?.index ?? 0) : 0);
-    for (const f of ["title", "author", "date"]) {
+    for (const f of ["title", "author", "affiliation", "date"]) {
       const m = new RegExp(`^[^%\\n]*\\\\${f}(\\[[^\\]]*\\])?(?=\\{)`, "m").exec(front);
       if (m) { const a = m.index + m[0].length, b = closeBrace(s, a); if (b > 0) d.fields.set(f, { from: a + 1, to: b - 1 }); }
     }

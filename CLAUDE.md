@@ -3,13 +3,16 @@
 A LaTeX editor whose main goal is to be beautiful to read and a pleasure to write in. Early prototype.
 
 - `main` is the default branch.
-- Stack: TypeScript, Vite, CodeMirror 6, Temml (LaTeX maths to MathML), pdf.js (draws PDF figures, loaded only when needed), Vitest. Planned: a Windows app with Tauri. Ask before adding another framework.
+- Stack: TypeScript, Vite, CodeMirror 6, Temml (LaTeX maths to MathML), pdf.js (draws PDF figures, loaded only when needed), Vitest, and Tauri 2 for the Windows app (stable 2.x, not the 3.0 alphas). Ask before adding another framework.
 
 ## Commands
 
 - `npm run dev`: run at http://localhost:5173
 - `npm test`: unit tests
 - `npm run build`: type check and build to `dist/`
+- `npm run previews`: makes the template pictures again from their printed pages. Needs LaTeX with the packages they use.
+- `npm run app`: the Windows app, on port 5174. `npm run app:build` makes the installer.
+- `cd src-tauri; cargo test`: tests for files and git
 
 ## How it works
 
@@ -28,6 +31,10 @@ A LaTeX editor whose main goal is to be beautiful to read and a pleasure to writ
 - `src/elements.ts` works out packages, labels, reference targets and new `.bib` entries. Anything an insertion needs elsewhere goes in the same transaction, so one undo removes it. `src/grid.ts` reads and edits tables, `src/tableform.ts` is the table input, `src/points.ts` a graph's points, and `src/paste.ts` reads a pasted table (spreadsheet, web, Word, Markdown, CSV, LaTeX).
 - `src/survey.ts` works out the paper's parts (files, and sections of the main file), what refers to what, and what looks wrong. `src/map.ts` draws it, and `src/reflist.ts` is the small version for choosing what a cross-reference points at.
 - `src/arrange.ts` works out the text changes for moving, adding, splitting off and taking out parts. `scene()` in `src/main.ts` applies them with `filter: false`, the only edits allowed past `sealed`. New files are written on save, with `place.add`, which never overwrites.
+- `src/templates/` holds the formats a new paper can start from, as ordinary LaTeX, with pictures of the printed pages in `previews/`. `src/templates.ts` lists them and fills in the title and author, and `src/starter.ts` is the gallery. Lines between `%%example` and `%%end` are kept only when example text is asked for. After changing one, run `npm run previews`. Anything it prints must be visible in the editor, so put placeholders in a title field or the text, not in the preamble.
+- The app is the same page in a window. `src/native.ts` is the only file that talks to Rust: it gives a `Place` (`src/file.ts`) backed by the disk, with `git` on it. `inApp` says which one is running.
+- `src-tauri/src/files.rs` reads and writes only inside folders the person chose, never in `.git`. `src-tauri/src/git.rs` runs the installed git with fixed arguments. Don't add a command that takes arguments or paths straight from the page, and nothing that can lose work: no reset, checkout or forced push.
+- `src/versions.ts` is the Changes view, `src/diff.ts` compares texts in whole words, `src/git.ts` has the types and turns git's errors into plain sentences.
 - `src/editor.ts` holds the `model` state field: the parsed document, plus the `session` shown in the right column.
 - `src/panel.ts` is the right column, `src/render.ts` draws objects, `src/plot.ts` reads and edits simple pgfplots graphs, `src/file.ts` opens and saves, `src/palette.ts` is every menu.
 - `here()` in `src/main.ts` is the one current section. The outline, top line and fading must all use it.
@@ -36,5 +43,6 @@ A LaTeX editor whose main goal is to be beautiful to read and a pleasure to writ
 ## Watch out
 
 - `@codemirror/view` is pinned to 6.44.3. In 6.44.4, `DOMReader.isAtDocEnd` loops forever when a line before a block widget (an equation or table) is read back from the page. Before upgrading, check that it is fixed.
+- The app has a content security policy in `src-tauri/tauri.conf.json`. A new outside service has to be added to `connect-src`, or it fails only in the app.
 - STIX Two Math needs its own `@font-face` without `unicode-range`, or root signs and tall brackets vanish.
 - CodeMirror puts spacer images beside hidden commands, and lines can wrap at them. `src/style.css` takes them out of the flow.

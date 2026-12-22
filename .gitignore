@@ -39,3 +39,6 @@ target/
 .DS_Store
 Thumbs.db
 .claude/settings.local.json
+
+# Made by Tauri
+src-tauri/gen/

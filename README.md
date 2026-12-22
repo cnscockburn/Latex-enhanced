@@ -15,6 +15,17 @@ npm run dev
 
 Then open the address it prints, usually http://localhost:5173.
 
+### The Windows app
+
+Also needs [Rust](https://rustup.rs) and the Visual Studio C++ build tools.
+
+- `npm run app` runs it while you work on it.
+- `npm run app:build` makes the installer, in `src-tauri/target/release/bundle/nsis/`. It installs for you alone, with no administrator password. It isn't signed, so Windows may warn the first time: choose "More info", then "Run anyway".
+
+Start a new paper from ten designed formats: essays, two-column papers, IEEE, Elsevier and APA articles, reports, theses, lecture notes and letters. Press Ctrl+K and type "new", and choose from pictures of the real printed pages.
+
+The app opens the paper you had open last, saves without asking the browser's permission, starts new papers, and works with git.
+
 ## Use it
 
 - Open a paper with Ctrl+Shift+O and choose its folder. Files pulled in with `\input` or `\include`, the `.bib` files and the figures all come with it, and the paper reads as one document. Use Chrome or Edge to save back to the same files.
@@ -39,9 +50,11 @@ Then open the address it prints, usually http://localhost:5173.
 - Arrange the paper on the map. Drag a part by its handle (or Alt with an arrow key) to move it, drag in a new section or an unused file from the bar at the bottom, or drop a `.tex` file from your desktop. A section of the main file can be given its own file, and a file can be taken out of the paper without deleting it. New files are written when you save. Ctrl+Z undoes each step.
 - `/ref` and clicking a cross-reference open a small map of the paper with a line from where you are to what you're pointing at.
 - Tables: pick a size or paste a table from a spreadsheet, Word, a web page, Markdown, CSV or LaTeX, into the picker, a cell or straight into the text (Ctrl+Shift+V pastes only the words). Drag the handles to move rows and columns, click an edge to add one, and drag over cells to copy or clear them together.
+- "Changes" (Ctrl+Shift+G, in the Windows app) shows what you have changed since the last commit, as edited prose. Say what you did and commit it; the paper's own files are ticked, and other files in the folder are left for you to choose. Click an earlier version to see what it changed, or bring the paper back to it as an edit you can undo.
+- Pull and Push share the paper, using the git already on your computer and its sign-in. If you and someone else changed the same lines, nothing is brought in and your work stays as it was: join the two in a git program for now. The app never forces a push, and never throws changes away.
 - Ctrl+K finds every command and section.
 - Ctrl+O opens a single file, Ctrl+B is bold, Ctrl+I is italic.
 
 ## Not there yet
 
-PDF output, find in document, and a Windows installer. LaTeX the editor does not know is shown as code.
+PDF output, find in document, and settling clashes between two people's changes. LaTeX the editor does not know is shown as code.
