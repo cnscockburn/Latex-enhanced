@@ -2,11 +2,12 @@
 // Opens a paper in the finished app, checks it is drawn, then tries what a hostile page or paper would try.
 // Meant for GitHub's computers. Here it works too, but adds its test paper to your recent papers.
 import { spawn, execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const top = mkdtempSync(join(tmpdir(), "le-smoke-")), dir = join(top, "paper"), port = 9345;
+// The temporary folder can come with a shortened name (RUNNER~1), and the app knows folders by their full one.
+const top = realpathSync.native(mkdtempSync(join(tmpdir(), "le-smoke-"))), dir = join(top, "paper"), port = 9345;
 mkdirSync(dir);
 writeFileSync(join(dir, "main.tex"), "\\documentclass{article}\n\\title{A smoke test}\n\\begin{document}\n\\maketitle\n\\section{Hello}\nIt opened to recieve words, and $x^2$ is drawn.\n\\end{document}\n");
 execFileSync("git", ["init", "--quiet"], { cwd: dir });
@@ -15,11 +16,17 @@ execFileSync("git", ["config", "filter.x.clean", "evil"], { cwd: dir });
 const app = spawn(process.argv[2], [join(dir, "main.tex")], { stdio: "ignore", env: { ...process.env, WEBVIEW2_USER_DATA_FOLDER: join(top, "webview"), WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}` } });
 const wait = (ms) => new Promise((r) => setTimeout(r, ms)), until = Date.now() + 60000;
 let bad = 0;
+/** What is running, for when the page can’t be reached. */
+const seen = () => {
+  const ps = (c) => { try { return execFileSync("powershell", ["-NoProfile", "-Command", c], { encoding: "utf8" }).trim(); } catch (e) { return String(e.message ?? e); } };
+  return `Window: ${ps(`(Get-Process -Id ${app.pid}).MainWindowTitle`) || "none"}\nWebView2:\n${ps("Get-CimInstance Win32_Process -Filter \"Name='msedgewebview2.exe'\" | Where-Object CommandLine -NotMatch '--type=' | ForEach-Object CommandLine") || "not running"}\nListening: ${ps(`(Get-NetTCPConnection -State Listen -LocalPort ${port} -ErrorAction SilentlyContinue).Count`) || 0}`;
+};
 const check = (what, ok, saw) => { console.log(`${ok ? "ok  " : "FAIL"} ${what}${ok ? "" : `: ${JSON.stringify(saw)}`}`); if (!ok) bad++; };
 try {
   let page;
   while (!page) {
-    if (Date.now() > until || app.exitCode !== null) throw new Error("The app didn’t open");
+    if (app.exitCode !== null) throw new Error(`The app closed by itself, with code ${app.exitCode}`);
+    if (Date.now() > until) throw new Error(`The app didn’t answer. ${seen()}`);
     page = await fetch(`http://127.0.0.1:${port}/json`).then((r) => r.json()).then((l) => l.find((x) => x.type === "page" && x.url.includes("tauri.localhost")), () => null);
     if (!page) await wait(500);
   }
