@@ -37,6 +37,7 @@ Tried, and already safe: leaving the paper's folder by `..`, links, short names 
 - LaTeX can ask for a file on another computer when it makes pages, which can tell that computer who you are.
 - The page can change any existing file in an open folder, whatever its kind.
 - A paper built to do so (tens of thousands of unclosed brackets) can make typing slow.
+- Work you haven't saved is copied, unencrypted, to `%LOCALAPPDATA%\io.github.cnscockburn.latex-enhanced\unsaved` until you save it or throw it away. The page can only reach the copy for a folder you have opened, and never names the file.
 - The installer isn't signed, so Windows can't tell people who made it. Compare it with `SHA256SUMS.txt` from the release.
 
 ## Kept up by

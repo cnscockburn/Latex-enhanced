@@ -19,6 +19,21 @@ const words = (b: Uint8Array | null) => (b ? new TextDecoder().decode(b).replace
 const button = (cls: string, run: () => void, ...x: (Node | string)[]) => { const b = el("button", cls, ...x); b.type = "button"; b.onclick = run; return b; };
 const many = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
+/** One changed passage as it reads, with what went struck out and what came underlined. */
+export function drawPassage(p: Passage, path: string, text: string, doc: Doc): { code: boolean; nodes: (Node | string)[] } {
+  const all = p.pieces.map((x) => x.t).join(""), code = !/\.tex$/i.test(path) || CODE.test(all), nodes: (Node | string)[] = [];
+  const draw = (x: Piece, first: boolean, last: boolean): Node | string => {
+    // Long stretches that didn't change are cut short, keeping the words beside the change.
+    let t = x.t;
+    if (!x.s && t.length > 260) { const l = t.slice(0, 110).replace(/\S*$/, ""), r = t.slice(-110).replace(/^\S*/, ""); t = `${first ? "" : l}… ${last ? "" : r}`; if ((t.match(/(?<!\\)\$/g)?.length ?? 0) % 2 || /\\[a-z]*\s*…|\{[^}]*…/.test(t)) t = x.t; }
+    const body: Node = code ? document.createTextNode(t) : richText(t, doc), inside = !code && t.trim() && !body.textContent!.trim() ? document.createTextNode(t) : body;
+    return x.s ? el(x.s < 0 ? "del" : "ins", "", inside) : el("span", "", inside);
+  };
+  const near = [...text.slice(0, p.at + 1).matchAll(/^[^%\n]*\\(?:sub)*section\*?\{([^{}]*)\}/gm)].at(-1)?.[1];
+  if (near && !code) nodes.push(el("span", "v-where", richText(near, doc)));
+  nodes.push(...p.pieces.map((x, i) => draw(x, i === 0, i === p.pieces.length - 1)));
+  return { code, nodes };
+}
 export class Versions {
   private box = el("dialog", "map vers");
   private get: (() => Desk) | null = null;
@@ -141,17 +156,8 @@ export class Versions {
     if (this.main.lastChild === top && !live) this.main.append(el("p", "quiet", files.length ? "Only spacing changed." : "Nothing in this folder changed."));
   }
   private passage(p: Passage, path: string, text: string, live: boolean): HTMLElement {
-    const all = p.pieces.map((x) => x.t).join(""), code = !/\.tex$/i.test(path) || CODE.test(all), box = el(live ? "button" : "div", `v-p${code ? " code" : ""}`);
-    const draw = (x: Piece, first: boolean, last: boolean): Node | string => {
-      // Long stretches that didn't change are cut short, keeping the words beside the change.
-      let t = x.t;
-      if (!x.s && t.length > 260) { const l = t.slice(0, 110).replace(/\S*$/, ""), r = t.slice(-110).replace(/^\S*/, ""); t = `${first ? "" : l}… ${last ? "" : r}`; if ((t.match(/(?<!\\)\$/g)?.length ?? 0) % 2 || /\\[a-z]*\s*…|\{[^}]*…/.test(t)) t = x.t; }
-      const body: Node = code ? document.createTextNode(t) : richText(t, this.x.doc), inside = !code && t.trim() && !body.textContent!.trim() ? document.createTextNode(t) : body;
-      return x.s ? el(x.s < 0 ? "del" : "ins", "", inside) : el("span", "", inside);
-    };
-    const near = [...text.slice(0, p.at + 1).matchAll(/^[^%\n]*\\(?:sub)*section\*?\{([^{}]*)\}/gm)].at(-1)?.[1];
-    if (near && !code) box.append(el("span", "v-where", richText(near, this.x.doc)));
-    box.append(...p.pieces.map((x, i) => draw(x, i === 0, i === p.pieces.length - 1)));
+    const { code, nodes } = drawPassage(p, path, text, this.x.doc), box = el(live ? "button" : "div", `v-p${code ? " code" : ""}`);
+    box.append(...nodes);
     if (box instanceof HTMLButtonElement) { box.type = "button"; box.title = "Go to it in the paper"; box.onclick = () => { this.close(); this.x.goTo(path, p.pieces.filter((k) => k.s >= 0).map((k) => k.t).join("").trim().slice(0, 60)); }; }
     return box;
   }

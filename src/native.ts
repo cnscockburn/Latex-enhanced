@@ -4,6 +4,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
 import type { Place } from "./file";
 import type { Made, Press } from "./pages";
+import { ELSEWHERE, type Shelf } from "./spare";
 import type { Changed, Git, Status, Version } from "./git";
 
 export const inApp = isTauri();
@@ -25,6 +26,11 @@ const latex = (dir: string): Press => ({
   read: async (root, what) => bytes(await ask<ArrayBuffer>("tex_read", { dir, root, what })), save: (root, name) => ask<string | null>("tex_save", { dir, root, name }), on: (f) => { heard = f; },
 });
 export const saveZip = (name: string, b: Uint8Array<ArrayBuffer>) => invoke<string | null>("save_zip", b, { headers: { "x-name": encodeURIComponent(name) } }).catch((e) => { throw new Error(String(e)); });
+/** Copies of work that isn't saved yet, in the app's own folder. */
+export const appShelf = (dir: string, root: string): Shelf => ({
+  get: async () => { const b = new Uint8Array(await ask<ArrayBuffer>("spare_get", { dir, root })); return b.length ? new TextDecoder().decode(b) : null; },
+  put: async (t) => { if (!(await send<boolean>("spare_put", dir, root, new TextEncoder().encode(t)))) throw new Error(ELSEWHERE); }, drop: () => ask("spare_drop", { dir, root }),
+});
 /** Opens something just saved, or shows it in its folder. */
 export const openSaved = (path: string, show = false) => ask<void>("open_saved", { path, show });
 export function onDisk(dir: string): Place {

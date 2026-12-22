@@ -256,7 +256,7 @@ const mouse = EditorView.domEventHandlers({
     return true;
   },
   contextmenu(e, view) {
-    // Ordinary text keeps the browser's own menu, with spelling and paste.
+    // Ordinary text keeps the browser's own menu, for copy and paste. Words that look wrong have theirs in spell.ts.
     const hit = objAt(view, e.target);
     if (!hit) return false;
     e.preventDefault();
@@ -479,7 +479,7 @@ export function extensions() {
     sealed, model, guard, tidy,
     EditorView.clipboardInputFilter.of(noMarks), EditorView.clipboardOutputFilter.of(noMarks), mouse, history(), drawSelection(), EditorView.lineWrapping,
     EditorView.scrollMargins.of(() => ({ top: 78, bottom: 40 })), // clear of the bar at the top
-    EditorView.contentAttributes.of({ spellcheck: "true", "aria-label": "Document" }),
+    EditorView.contentAttributes.of({ spellcheck: "false", "aria-label": "Document" }),
     Prec.high(keymap.of([
       { key: "ArrowRight", run: sideways(1) }, { key: "ArrowLeft", run: sideways(-1) },
       { key: "ArrowDown", run: vertical(1) }, { key: "ArrowUp", run: vertical(-1) },

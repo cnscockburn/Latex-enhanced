@@ -26,6 +26,10 @@ A LaTeX editor whose main goal is to be beautiful to read and a pleasure to writ
 - `src/pictures.ts` finds and renames mentions of pictures and lays them side by side, `src/library.ts` is the picture library. Renaming copies the file at once; `settleNames()` in `src/main.ts` deletes the old one only after a save, only if the copy is identical and no `.tex` file asks for it. `refreshPictures()` in `src/images.ts` redraws pictures that change on disk.
 - `src/crossref.ts` checks and looks up references (arXiv through DataCite). It asks one question at a time (Crossref's limit), only when the user clicks, and never sends anything about the user. Compare loosely: a false alarm is worse than a missed detail.
 - `src/add.ts` is the `/` menu, the pop-up and its pickers. `things()` there is the one list of what can be added; Ctrl+K uses it too. `src/chooser.ts` is the searchable list they share.
+- `src/seen.ts` gives the words a reader sees, with where each letter is written in the source. Finding and spelling both work on it, so use it for anything about words rather than searching the LaTeX.
+- `src/search.ts` finds and works out replacements (pure), `src/find.ts` is its box. A replacement never touches a command that begins or ends inside the match. Words inside something drawn whole (captions, tables, the title) can't take a CodeMirror mark, so `paintIn()` highlights them on the page.
+- `src/words.ts` decides whether a word is right (pure), `src/speller.ts` runs it in a worker with both dictionaries, `src/spell.ts` draws the underlines and the menu. A false alarm is worse than a missed slip: add to `KNOWN` or `FRONT` there, with a test. Added words are kept by the app, one list for each paper.
+- `src/spare.ts` keeps a copy of unsaved work and offers it back. `keeper` in `src/main.ts` must be told when work is saved or thrown away, or an old copy is offered next time. `src-tauri/src/spare.rs` stores it; the page never names a file there, and a lock stops two windows sharing one copy.
 - `src/typing.ts` turns ordinary typing into LaTeX. `typed()` is pure: it says what one character becomes, and must return null wherever `inWords` is false (maths, code, comments, command settings). Anything that rewrites what was typed is `shape`, so Backspace can take it back. Changes that are already worked out in full carry the `exact` annotation, which `guard` leaves alone.
 - Notes to yourself are comments starting `NOTE:`, `TODO:` or `AIM:`; `memos()` in `src/editor.ts` finds them. No edit may join paper text onto a comment, or turn a note into paper text.
 - `src/peek.ts` shows what a citation, cross-reference or footnote points at on hover.
@@ -51,6 +55,7 @@ A LaTeX editor whose main goal is to be beautiful to read and a pleasure to writ
 
 - Styles share one namespace. Search `src/style.css` for a class before using its name: `.chip` and `.p-head` once clashed.
 - `@codemirror/view` is pinned to 6.44.3. In 6.44.4, `DOMReader.isAtDocEnd` loops forever when a line before a block widget (an equation or table) is read back from the page. Before upgrading, check that it is fixed.
+- Vite folds small files into the script as `data:` addresses, which the app's security policy refuses to fetch. Import with `?url&no-inline`, and check in the finished app.
 - The app has a content security policy in `src-tauri/tauri.conf.json`. A new outside service has to be added to `connect-src`, or it fails only in the app.
 - STIX Two Math needs its own `@font-face` without `unicode-range`, or root signs and tall brackets vanish.
 - CodeMirror puts spacer images beside hidden commands, and lines can wrap at them. `src/style.css` takes them out of the flow.
