@@ -1,5 +1,53 @@
 # Latex-enhanced
 
-- Status: scope and tech stack are undecided. Ask before choosing a language or framework.
+A LaTeX editor whose main goal is to be beautiful to read and a pleasure to write in. Early prototype.
+
 - `main` is the default branch.
-- Update this file with build, test and run commands once a stack is chosen.
+- Stack: TypeScript, Vite, CodeMirror 6, Temml (LaTeX maths to MathML), pdf.js (draws PDF figures, loaded only when needed), Vitest, and Tauri 2 for the Windows app (stable 2.x, not the 3.0 alphas). Ask before adding another framework.
+
+## Commands
+
+- `npm run dev`: run at http://localhost:5173
+- `npm test`: unit tests
+- `npm run build`: type check and build to `dist/`
+- `npm run previews`: makes the template pictures again from their printed pages. Needs LaTeX with the packages they use.
+- `npm run app`: the Windows app, on port 5174. `npm run app:build` makes the installer.
+- `cd src-tauri; cargo test`: tests for files and git
+
+## How it works
+
+- The `.tex` text is the only document. Everything on screen is CodeMirror decorations over it; never rewrite text the user did not edit.
+- `src/parse.ts` reads the LaTeX. Anything it does not know is shown as code.
+- `src/project.ts` joins a paper's files into that one document and splits it back on save. Private-use characters (`\ue000` to `\ue003`) mark where each file starts and ends; the `sealed` filter in `src/editor.ts` stops edits from breaking them. `.bib` files and preamble inputs sit hidden after the end.
+- `src/bib.ts` reads `.bib` entries, `src/bibtext.ts` turns a field into plain words and an edit back into the smallest change to the file, `src/refcard.ts` is the reference form. `src/images.ts` loads figures.
+- `src/gather.ts` finds DOIs, arXiv numbers and BibTeX in pasted text, `src/addrefs.ts` is the box that shows each one before it is added, and `addRefs()` in `src/elements.ts` writes them, making a `.bib` file if the paper has none. An arXiv number goes in `howpublished`, because common styles never print `eprint`.
+- `src/pictures.ts` finds and renames mentions of pictures and lays them side by side, `src/library.ts` is the picture library. Renaming copies the file at once; `settleNames()` in `src/main.ts` deletes the old one only after a save, only if the copy is identical and no `.tex` file asks for it. `refreshPictures()` in `src/images.ts` redraws pictures that change on disk.
+- `src/crossref.ts` checks and looks up references (arXiv through DataCite). It asks one question at a time (Crossref's limit), only when the user clicks, and never sends anything about the user. Compare loosely: a false alarm is worse than a missed detail.
+- `src/add.ts` is the `/` menu, the pop-up and its pickers. `things()` there is the one list of what can be added; Ctrl+K uses it too. `src/chooser.ts` is the searchable list they share.
+- `src/typing.ts` turns ordinary typing into LaTeX. `typed()` is pure: it says what one character becomes, and must return null wherever `inWords` is false (maths, code, comments, command settings). Anything that rewrites what was typed is `shape`, so Backspace can take it back. Changes that are already worked out in full carry the `exact` annotation, which `guard` leaves alone.
+- Notes to yourself are comments starting `NOTE:`, `TODO:` or `AIM:`; `memos()` in `src/editor.ts` finds them. No edit may join paper text onto a comment, or turn a note into paper text.
+- `src/peek.ts` shows what a citation, cross-reference or footnote points at on hover.
+- `src/forms.ts` has the input for each kind of element, `src/piece.ts` the small editor inside them, `src/symbols.ts` the maths palette. A form is a view of the element's source: it reads `host.src()` and hands back the whole source changed, and the panel applies the smallest difference. If a form cannot read a source faithfully, the panel shows code instead.
+- `src/elements.ts` works out packages, labels, reference targets and new `.bib` entries. Anything an insertion needs elsewhere goes in the same transaction, so one undo removes it. `src/grid.ts` reads and edits tables, `src/tableform.ts` is the table input, `src/points.ts` a graph's points, and `src/paste.ts` reads a pasted table (spreadsheet, web, Word, Markdown, CSV, LaTeX).
+- `src/survey.ts` works out the paper's parts (files, and sections of the main file), what refers to what, and what looks wrong. `src/map.ts` draws it, and `src/reflist.ts` is the small version for choosing what a cross-reference points at.
+- `src/arrange.ts` works out the text changes for moving, adding, splitting off and taking out parts. `scene()` in `src/main.ts` applies them with `filter: false`, the only edits allowed past `sealed`. New files are written on save, with `place.add`, which never overwrites.
+- `src/templates/` holds the formats a new paper can start from, as ordinary LaTeX, with pictures of the printed pages in `previews/`. `src/templates.ts` lists them and fills in the title and author, and `src/starter.ts` is the gallery. Lines between `%%example` and `%%end` are kept only when example text is asked for. After changing one, run `npm run previews`. Anything it prints must be visible in the editor, so put placeholders in a title field or the text, not in the preamble.
+- The app is the same page in a window. `src/native.ts` is the only file that talks to Rust: it gives a `Place` (`src/file.ts`) backed by the disk, with `git` on it. `inApp` says which one is running.
+- `src-tauri/src/files.rs` reads and writes only inside folders the person chose, never in `.git`. `src-tauri/src/git.rs` runs the installed git with fixed arguments. Don't add a command that takes arguments or paths straight from the page, and nothing that can lose work: no reset, checkout or forced push.
+- `src-tauri/src/tex.rs` runs the installed LaTeX with fixed options, never latexmk (its settings file can run code), and never with shell escape. Everything LaTeX makes goes in the app's cache, never the paper's folder. Packages are downloaded only when the person clicks.
+- `src/pages.ts` is the printed pages, `src/texlog.ts` turns LaTeX's log into plain sentences, `src/synctex.ts` links the page with the text, and `src/bundle.ts` packs the files for a journal. `whereIs`, `startOf` and `carry` in `src/project.ts` turn a place in the joined text into a file and line, and back.
+- `countWords` in `src/survey.ts` counts the paper by part. What the total takes in is a setting (`abstract`, `refs`).
+- `src/menu.ts` has the paper's menu, the word count, "How it looks" and the sheet for sending. Ctrl+K opens on a short list; give anything new `deep: true` unless it is a likely next step.
+- `src/versions.ts` is the Changes view, `src/diff.ts` compares texts in whole words, `src/git.ts` has the types and turns git's errors into plain sentences.
+- `src/editor.ts` holds the `model` state field: the parsed document, plus the `session` shown in the right column.
+- `src/panel.ts` is the right column, `src/render.ts` draws objects, `src/plot.ts` reads and edits simple pgfplots graphs, `src/file.ts` opens and saves, `src/palette.ts` is every menu.
+- `here()` in `src/main.ts` is the one current section. The outline, top line and fading must all use it.
+- In development, `window.view`, `window.model` and `window.openPlace` are available in the browser console.
+
+## Watch out
+
+- Styles share one namespace. Search `src/style.css` for a class before using its name: `.chip` and `.p-head` once clashed.
+- `@codemirror/view` is pinned to 6.44.3. In 6.44.4, `DOMReader.isAtDocEnd` loops forever when a line before a block widget (an equation or table) is read back from the page. Before upgrading, check that it is fixed.
+- The app has a content security policy in `src-tauri/tauri.conf.json`. A new outside service has to be added to `connect-src`, or it fails only in the app.
+- STIX Two Math needs its own `@font-face` without `unicode-range`, or root signs and tall brackets vanish.
+- CodeMirror puts spacer images beside hidden commands, and lines can wrap at them. `src/style.css` takes them out of the flow.

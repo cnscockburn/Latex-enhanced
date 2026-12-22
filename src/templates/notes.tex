@@ -1,0 +1,83 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[british]{babel}
+\usepackage{libertinus}
+\usepackage{libertinust1math}
+\usepackage{microtype}
+\usepackage[textwidth=135mm,top=28mm,bottom=32mm]{geometry}
+\usepackage{amsmath,amsthm}
+\usepackage{graphicx,booktabs,xcolor,enumitem}
+\usepackage{titlesec,titling,fancyhdr}
+\usepackage[hidelinks]{hyperref}
+
+% The look: small green labels, and theorems that stand apart without boxes.
+\definecolor{accent}{HTML}{2B6B4F}
+\titleformat{\section}{\Large\color{accent}}{\thesection}{0.7em}{}
+\titleformat{\subsection}{\large\itshape}{\thesubsection}{0.7em}{}
+\newtheoremstyle{quiet}{1em}{1em}{}{}{\bfseries\color{accent}}{.}{0.5em}{}
+\theoremstyle{quiet}
+\newtheorem{theorem}{Theorem}[section]
+\newtheorem{definition}[theorem]{Definition}
+\newtheorem{example}[theorem]{Example}
+\pretitle{\begin{flushleft}\Huge}
+\posttitle{\par\end{flushleft}}
+\preauthor{\begin{flushleft}\large\itshape}
+\postauthor{\par\end{flushleft}}
+\predate{\begin{flushleft}\color{black!60}}
+\postdate{\par\end{flushleft}}
+\pagestyle{fancy}
+\fancyhf{}
+\renewcommand{\headrulewidth}{0pt}
+\fancyfoot[R]{\color{accent}\thepage}
+\fancypagestyle{plain}{\fancyhf{}\fancyfoot[R]{\color{accent}\thepage}}
+
+\title{@title@}
+\author{@author@}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\section{Limits}
+
+%%example
+These notes are for teaching, or for learning something by writing it down. Definitions, theorems and examples share one set of numbers, so they are easy to find again.
+
+\begin{definition}
+  A sequence $(a_n)$ \emph{converges} to $a$ if for every $\varepsilon > 0$ there is an $N$ such that $|a_n - a| < \varepsilon$ for all $n \ge N$.
+\end{definition}
+
+\begin{theorem}
+  A sequence has at most one limit.
+\end{theorem}
+
+\begin{proof}
+  Suppose $a_n \to a$ and $a_n \to b$. Given $\varepsilon > 0$, choose $n$ large enough that both distances are below $\varepsilon/2$. Then
+  \[
+    |a - b| \le |a - a_n| + |a_n - b| < \varepsilon ,
+  \]
+  and since $\varepsilon$ was arbitrary, $a = b$.
+\end{proof}
+
+\begin{example}
+  The sequence $a_n = 1/n$ converges to $0$: take any $N > 1/\varepsilon$.
+\end{example}
+
+\subsection{Things to try}
+
+\begin{enumerate}
+  \item Show that every convergent sequence is bounded.
+  \item Find a bounded sequence that does not converge.
+  \item If $a_n \to a$ and $b_n \to b$, show that $a_n + b_n \to a + b$.
+\end{enumerate}
+
+\section{Continuity}
+
+\begin{definition}
+  A function $f$ is \emph{continuous} at $a$ if $f(a_n) \to f(a)$ whenever $a_n \to a$.
+\end{definition}
+
+The idea is the same as before: small changes going in make small changes coming out.
+%%end
+
+\end{document}

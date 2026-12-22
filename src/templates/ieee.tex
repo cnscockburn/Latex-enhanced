@@ -1,0 +1,94 @@
+\documentclass[journal]{IEEEtran}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath}
+\usepackage{graphicx,booktabs}
+\usepackage[hidelinks]{hyperref}
+
+\title{@title@}
+\author{@author@}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+%%example
+IEEE asks for a single paragraph of 150 to 250 words, without equations or references. State the problem, the approach, the main result and what it makes possible.
+%%end
+\end{abstract}
+
+\begin{IEEEkeywords}
+%%example
+Human factors, automation, simulation
+%%end
+\end{IEEEkeywords}
+
+\section{Introduction}
+
+%%example
+Set out the problem and what this paper adds. Reviewers look for the contribution on the first page, so say it plainly.
+
+Earlier work falls into two groups. The first assumes the system is known exactly; the second learns it from data, at some cost in certainty. Say which group yours belongs to, and what it does that the others cannot.
+
+This paper makes three contributions:
+\begin{itemize}
+  \item a model simple enough to analyse by hand;
+  \item a controller that follows from it directly;
+  \item an experiment that compares it with common practice.
+\end{itemize}
+
+The rest of the paper is organised as follows. Section~\ref{sec:method} describes the method and Section~\ref{sec:results} the results.
+
+\section{Method}
+\label{sec:method}
+
+The system is described by
+\begin{equation}
+  \dot{x}(t) = A x(t) + B u(t),
+\end{equation}
+where $x$ is the state and $u$ the input. Give every symbol a meaning the first time it appears. The input is chosen to minimise
+\begin{equation}
+  J = \int_0^{\infty} \left( x^{\top} Q x + u^{\top} R u \right) dt ,
+\end{equation}
+where $Q$ and $R$ weigh error against effort.
+
+\subsection{Procedure}
+
+Describe each step in the order it was carried out. State the equipment, the settings and the number of trials, so that another laboratory could repeat the work.
+
+\subsection{Measures}
+
+Say what was measured, how often, and in what units. If a measure is new, explain why the usual ones were not enough.
+
+\section{Results}
+\label{sec:results}
+
+Table~\ref{tab:error} compares the error of the two controllers. The proposed design roughly halves the peak error, and settles sooner after a disturbance.
+
+\begin{table}[h]
+  \caption{Tracking error}
+  \label{tab:error}
+  \centering
+  \begin{tabular}{lcc}
+    \toprule
+    Controller & Mean & Peak \\
+    \midrule
+    Baseline & 0.82 & 2.10 \\
+    Proposed & 0.31 & 0.94 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+The difference was largest when the load changed suddenly, which is where the baseline is known to struggle. At a steady load the two were hard to tell apart.
+
+\section{Discussion}
+
+Explain why the result came out as it did. Compare it with earlier findings, and say where they agree. If something surprised you, it will surprise the reader too, so spend a paragraph on it.
+
+State the limits of the work as well: the conditions that were not tried, the assumptions that might fail, and the cost of using the method in practice.
+
+\section{Conclusion}
+
+Say what was shown, and where it stops being true. Finish with the next step, and what it would take.
+%%end
+
+\end{document}

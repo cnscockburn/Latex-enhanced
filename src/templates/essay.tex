@@ -1,0 +1,64 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[british]{babel}
+\usepackage{newpxtext,newpxmath}
+\usepackage{microtype}
+\usepackage[textwidth=125mm,top=32mm,bottom=36mm]{geometry}
+\usepackage{graphicx,booktabs,xcolor}
+\usepackage{titlesec,titling,caption}
+\usepackage[hidelinks]{hyperref}
+
+% The look: one accent colour, quiet headings, and room to breathe.
+\definecolor{accent}{HTML}{B3260A}
+\linespread{1.12}
+\titleformat{\section}{\Large\bfseries}{\llap{\color{accent}\normalfont\thesection\hspace{1.1em}}}{0pt}{}
+\titleformat{\subsection}{\large\bfseries}{\llap{\color{accent}\normalfont\thesubsection\hspace{0.9em}}}{0pt}{}
+\titlespacing*{\section}{0pt}{2.2em}{0.6em}
+\pretitle{\begin{flushleft}\Huge\bfseries}
+\posttitle{\par\end{flushleft}}
+\preauthor{\begin{flushleft}\large}
+\postauthor{\par\end{flushleft}}
+\predate{\begin{flushleft}\color{black!60}}
+\postdate{\par\end{flushleft}\vspace{1.5em}}
+\captionsetup{font=small,labelfont={bf,color=accent},justification=raggedright,singlelinecheck=false}
+
+\title{@title@}
+\author{@author@}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\section{Introduction}
+
+%%example
+Good writing begins with a question the reader already half holds. Say what is known, then what is not, and why the gap matters. Two or three sentences are enough; the rest of the paper can carry the weight.
+
+This format is set in Palatino on a narrow column of about sixty-five characters, the length most people read with least effort. Section numbers sit in the margin, so the text keeps one clean edge.
+
+\section{What we did}
+
+Describe the work in the order a colleague would need to repeat it. Put the one relation everything rests on where it can be seen:
+\begin{equation}
+  S(t) = S_0\, e^{-\lambda t} + \int_0^t g(\tau)\, e^{-\lambda (t-\tau)}\, d\tau .
+\end{equation}
+Here $S(t)$ is skill at time $t$, $\lambda$ the rate at which it fades, and $g$ what practice puts back.
+
+\begin{table}[h]
+  \caption{A small table, with rules only where they help.}
+  \begin{tabular}{lrr}
+    \toprule
+    Condition & Before & After \\
+    \midrule
+    Practice & 0.42 & 0.71 \\
+    No practice & 0.43 & 0.38 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\section{What it means}
+
+Return to the question you opened with. Say what a reader should now believe, and how sure they should be.
+%%end
+
+\end{document}

@@ -1,0 +1,87 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[british]{babel}
+\usepackage[sfdefault]{plex-sans}
+\usepackage{microtype}
+\usepackage[left=45mm,right=28mm,top=30mm,bottom=32mm]{geometry}
+\usepackage{graphicx,booktabs,xcolor,enumitem}
+\usepackage{titlesec,caption,fancyhdr,parskip}
+\usepackage[hidelinks]{hyperref}
+
+% The look: a full colour title page, then plain pages with a wide left margin.
+\definecolor{accent}{HTML}{16425B}
+\definecolor{light}{HTML}{F2B33D}
+\titleformat{\section}{\LARGE\bfseries\color{accent}}{\llap{\thesection\hspace{0.8em}}}{0pt}{}
+\titleformat{\subsection}{\large\bfseries}{\llap{\color{accent}\thesubsection\hspace{0.7em}}}{0pt}{}
+\captionsetup{font=small,labelfont={bf,color=accent},justification=raggedright,singlelinecheck=false}
+\pagestyle{fancy}
+\fancyhf{}
+\renewcommand{\headrulewidth}{0pt}
+\fancyfoot[R]{\small\color{accent}\thepage}
+
+\title{@title@}
+\author{@author@}
+\date{\today}
+
+\makeatletter
+\renewcommand{\maketitle}{%
+  \begin{titlepage}
+    \pagecolor{accent}\color{white}\raggedright
+    \vspace*{40mm}
+    {\color{light}\rule{24mm}{3pt}\par}\vspace{8mm}
+    {\fontsize{34}{40}\selectfont\bfseries\@title\par}\vspace{10mm}
+    {\Large\@author\par}
+    \vfill
+    {\large\@date\par}
+  \end{titlepage}
+  \nopagecolor}
+\makeatother
+
+\begin{document}
+\maketitle
+
+\section{Summary}
+
+%%example
+Put what a busy reader needs on this page: what you looked at, what you found, and what you think should happen next. Many people will read nothing else.
+
+\begin{itemize}
+  \item The main finding, in one sentence.
+  \item What it costs to do nothing.
+  \item What you recommend, and by when.
+\end{itemize}
+
+\section{Background}
+
+Say why the work was done and who asked for it. Keep to what the reader needs in order to follow the findings.
+
+\section{Findings}
+
+\subsection{The first finding}
+
+Lead with the point, then show the evidence.
+
+\begin{table}[h]
+  \caption{Response time, in days.}
+  \begin{tabular}{lrr}
+    \toprule
+    Region & 2024 & 2025 \\
+    \midrule
+    North & 14 & 9 \\
+    South & 11 & 10 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\section{Recommendations}
+
+Give each one an owner and a date, and say how you will know it worked.
+
+\begin{enumerate}
+  \item What should change first, who will do it, and by when.
+  \item What can wait, and what it depends on.
+  \item When to look again at whether it helped.
+\end{enumerate}
+%%end
+
+\end{document}

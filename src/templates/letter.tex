@@ -1,0 +1,45 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[british]{babel}
+\usepackage{newpxtext}
+\usepackage{microtype}
+\usepackage[left=32mm,right=32mm,top=28mm,bottom=28mm]{geometry}
+\usepackage{xcolor,parskip}
+\usepackage[hidelinks]{hyperref}
+
+\definecolor{accent}{HTML}{B3260A}
+\pagestyle{empty}
+
+% The look: your name above a short rule, the date, then what the letter is about.
+\makeatletter
+\renewcommand{\maketitle}{%
+  {\LARGE\@author\par}\vspace{2mm}
+  \textcolor{accent}{\rule{18mm}{1.5pt}}\par\vspace{14mm}
+  \@date\par\vspace{6mm}
+  \textbf{\@title}\par}
+\makeatother
+
+\title{@title@}
+\author{@author@}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+Dear colleague,
+
+%%example
+Say why you are writing in the first sentence. The person reading should not have to look for it.
+
+Use the second paragraph for what they need to know to answer you, and leave out the rest. If you are sending a paper to a journal, this is where to say what it found and why their readers will care.
+
+End with what you would like to happen next, and by when.
+%%end
+
+Yours sincerely,
+
+\vspace{14mm}
+
+@author@
+
+\end{document}
