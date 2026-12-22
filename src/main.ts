@@ -22,7 +22,7 @@ import { CountSheet, LookSheet, PaperMenu, SendSheet, type Row, type Tally } fro
 import { Pages } from "./pages";
 import { engineOf } from "./texlog";
 import { Versions } from "./versions";
-import { ago, type Version } from "./git";
+import { ago, needsTrust, type Version } from "./git";
 import { askFolder, canMake, decode, newFolder, download, encode, idOf, open, recents, remember, save, type Opened, type Place, type Recent } from "./file";
 import { forget, gallery, keepPicture, lost, prepare, refreshPictures, setFolder } from "./images";
 import { Library, type Shelf } from "./library";
@@ -710,7 +710,7 @@ function paperMenu() {
   const { doc } = view.state.field(model), text = view.state.doc.toString(), t = doc.fields.get("title"), title = t && text.slice(t.from, t.to).trim(), git = paper.place?.git;
   const some = (n: number, one: string, more = `${one}s`) => (n ? `${n} ${n === 1 ? one : more}` : ""), files = doc.files.length + doc.tails.length + 1, heads = doc.regions.filter((r) => r.level === 1).length;
   const trouble = pages.problems.filter((p) => p.kind !== "look").length, row = (name: string, run: () => void, now?: Row["now"], hint?: string): Row => ({ name, run, now, hint });
-  const changes = git?.status().then((s) => (!s ? "Not tracked yet" : s.files.length ? `${some(s.files.length, "file")} changed` : s.ahead ? `${some(s.ahead, "version")} to send` : "Up to date"));
+  const changes = git?.status().then((s) => (!s ? "Not tracked yet" : s.files.length ? `${some(s.files.length, "file")} changed` : s.ahead ? `${some(s.ahead, "version")} to send` : "Up to date")).catch((e) => (needsTrust(e) ? "Needs your trust" : ""));
   paperBox.show(document.querySelector<HTMLElement>("#paper")!, {
     title: title ? richText(title, doc) : document.createTextNode("Untitled paper"), where: paper.place ? `${paper.place.name} / ${paper.root}` : paper.root, state: dirty ? "Not saved yet" : paper.place ? "Saved" : "",
     groups: [

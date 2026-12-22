@@ -1,0 +1,35 @@
+# Pushing a version tag, such as v0.2.0, makes a draft release with the installer. Read it, then publish it on GitHub.
+name: Release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+
+jobs:
+  version:
+    name: The tag matches the app
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: test "$GITHUB_REF_NAME" = "v$(node -p "require('./package.json').version")"
+  installer:
+    needs: version
+    uses: ./.github/workflows/installer.yml
+  draft:
+    name: Draft the release
+    needs: installer
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - run: gh run download "$GITHUB_RUN_ID" --name installer --dir out
+      - run: cd out && sha256sum --check SHA256SUMS.txt
+      - run: gh release create "$GITHUB_REF_NAME" out/* --draft --verify-tag --generate-notes --title "Latex-enhanced ${GITHUB_REF_NAME#v}"

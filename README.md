@@ -4,7 +4,15 @@ A LaTeX editor that shows your paper typeset while you write it. Your `.tex` fil
 
 Status: early prototype. It opens with a sample paper to try.
 
-## Run it
+## Install it
+
+For Windows 10 and 11. Download the `-setup.exe` from the latest [release](https://github.com/cnscockburn/Latex-enhanced/releases) and run it. It installs for you alone, with no administrator password. To update, install the newer one over it: your papers and settings stay.
+
+- It isn't signed, so Windows may warn the first time: choose "More info", then "Run anyway".
+- PDFs need LaTeX: [MiKTeX](https://miktex.org/download) or [TeX Live](https://tug.org/texlive/windows.html). Changes needs [Git](https://git-scm.com).
+- While this repository is private, only people invited to it can download a release.
+
+## Run it from the code
 
 Needs [Node.js](https://nodejs.org).
 
@@ -20,7 +28,7 @@ Then open the address it prints, usually http://localhost:5173.
 Also needs [Rust](https://rustup.rs) and the Visual Studio C++ build tools.
 
 - `npm run app` runs it while you work on it.
-- `npm run app:build` makes the installer, in `src-tauri/target/release/bundle/nsis/`. It installs for you alone, with no administrator password. It isn't signed, so Windows may warn the first time: choose "More info", then "Run anyway".
+- `npm run app:build` makes the installer, in `src-tauri/target/release/bundle/nsis/`.
 
 Start a new paper from ten designed formats: essays, two-column papers, IEEE, Elsevier and APA articles, reports, theses, lecture notes and letters. Press Ctrl+K and type "new", and choose from pictures of the real printed pages.
 
@@ -58,6 +66,16 @@ The app opens the paper you had open last, saves without asking the browser's pe
 - Pull and Push share the paper, using the git already on your computer and its sign-in. If you and someone else changed the same lines, nothing is brought in and your work stays as it was: join the two in a git program for now. The app never forces a push, and never throws changes away.
 - Ctrl+K opens on what you are likely to want next. Type to find any command, section, file or setting.
 - Ctrl+O opens a single file, Ctrl+B is bold, Ctrl+I is italic.
+
+## Papers from other people
+
+Some papers can run programs on your computer: through git settings they arrive with, LuaLaTeX, or biber. The app asks before the first time, and remembers your answer for that folder. [SECURITY.md](SECURITY.md) has the details.
+
+## Release a new version
+
+1. On an up-to-date `main`, run `npm version minor` (or `patch`). It changes the version, commits, and tags it.
+2. Run `git push --follow-tags`. GitHub builds the installer, installs it, tries it, and drafts a release.
+3. Read the draft under Releases, and publish it.
 
 ## Not there yet
 

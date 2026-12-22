@@ -1,8 +1,9 @@
 //! The few things the editor does with git. It uses the git already installed, so your sign-in and settings apply.
+//! A repository from someone else can name programs for git to run, so `safe` stops at one that does until its folder is trusted.
 //! Nothing here throws work away: no reset, no checkout, no forced push.
-use crate::files::{folder, Res};
+use crate::{files::{folder, Res}, trust};
 use serde::Serialize;
-use std::{io::Write, path::Path, process::{Command, Stdio}};
+use std::{io::Write, path::{Path, PathBuf}, process::{Command, Stdio}};
 use tauri::{ipc::Response, AppHandle};
 
 struct Out { ok: bool, out: Vec<u8>, err: String }
@@ -10,8 +11,10 @@ impl Out { fn text(&self) -> String { String::from_utf8_lossy(&self.out).trim_en
 
 fn git(dir: &Path, args: &[&str], input: Option<&str>) -> Res<Out> {
     let mut c = Command::new("git");
-    // A folder from someone else can't name programs for git to run just by being looked at.
-    c.args(["-c", "core.fsmonitor=false", "-c", "core.quotepath=false", "--literal-pathspecs"]).args(args).current_dir(dir);
+    // Repositories inside this one are left alone, and plain files can't pass for a repository.
+    for s in ["core.fsmonitor=false", "core.quotepath=false", "safe.bareRepository=explicit", "submodule.recurse=false", "fetch.recurseSubmodules=false", "push.recurseSubmodules=no", "diff.ignoreSubmodules=all"] { c.args(["-c", s]); }
+    c.arg("--literal-pathspecs").args(args).current_dir(dir);
+    c.env("NoDefaultCurrentDirectoryInExePath", "1"); // never a program found in the paper's folder
     c.env("GIT_TERMINAL_PROMPT", "0").env("GIT_EDITOR", "true").env("GIT_OPTIONAL_LOCKS", "0").env("LC_ALL", "C.UTF-8");
     c.stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::piped());
     #[cfg(windows)]
@@ -29,6 +32,13 @@ fn ask(dir: &Path, args: &[&str]) -> Res<Option<String>> { let o = git(dir, args
 fn hash(rev: &str) -> Res<&str> { let h = rev.strip_suffix('^').unwrap_or(rev); if rev == "HEAD" || ((7..=64).contains(&h.len()) && h.bytes().all(|b| b.is_ascii_hexdigit())) { Ok(rev) } else { Err("No such version".into()) } }
 fn relative(p: &str) -> Res<&str> { if p.is_empty() || p.starts_with(['/', '-', ':']) || p.split('/').any(|x| x == "..") { Err(format!("{p} is outside the paper’s folder")) } else { Ok(p) } }
 
+/// Whether this folder's own settings or hooks could run something.
+fn runs(d: &Path) -> Res<bool> { Ok(trust::files_run(d) || trust::settings_run(&must(d, &["config", "--list", "--show-scope", "--name-only", "--no-includes", "-z"], None)?.text())) }
+fn safe(app: &AppHandle, dir: &str) -> Res<PathBuf> {
+    let d = folder(app, dir)?;
+    if !trust::is(app, dir) && runs(&d)? { Err(trust::NEEDED.into()) } else { Ok(d) }
+}
+
 #[derive(Serialize)]
 pub struct Changed { path: String, how: char }
 #[derive(Serialize)]
@@ -41,7 +51,7 @@ fn status(d: &Path) -> Res<Option<Status>> {
     let counts = if upstream.is_some() { ask(d, &["rev-list", "--left-right", "--count", "@{u}...HEAD"])? } else { None };
     let mut n = counts.iter().flat_map(|c| c.split_whitespace()).map(|x| x.parse().unwrap_or(0));
     let (behind, ahead) = (n.next().unwrap_or(0), n.next().unwrap_or(0));
-    let raw = must(d, &["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", "--", "."], None)?;
+    let raw = must(d, &["status", "--porcelain=v1", "-z", "--no-renames", "--ignore-submodules=all", "--untracked-files=all", "--", "."], None)?;
     let files = String::from_utf8_lossy(&raw.out).split('\0').filter(|l| l.len() > 3).take(800).filter_map(|l| {
         let (code, path) = (&l[..2], l[3..].strip_prefix(prefix.as_str())?);
         Some(Changed { path: path.into(), how: if code.contains('U') || code == "AA" || code == "DD" { 'U' } else if code.contains('D') { 'D' } else if code == "??" || code.starts_with('A') { 'A' } else { 'M' } })
@@ -55,7 +65,7 @@ fn status(d: &Path) -> Res<Option<Status>> {
     }))
 }
 #[tauri::command(async)]
-pub fn git_status(app: AppHandle, dir: String) -> Res<Option<Status>> { status(&folder(&app, &dir)?) }
+pub fn git_status(app: AppHandle, dir: String) -> Res<Option<Status>> { status(&safe(&app, &dir)?) }
 
 #[derive(Serialize)]
 pub struct Version { id: String, who: String, email: String, when: u64, title: String, more: String, sent: bool }
@@ -69,7 +79,7 @@ fn log(d: &Path) -> Res<Vec<Version>> {
     }).collect())
 }
 #[tauri::command(async)]
-pub fn git_log(app: AppHandle, dir: String) -> Res<Vec<Version>> { log(&folder(&app, &dir)?) }
+pub fn git_log(app: AppHandle, dir: String) -> Res<Vec<Version>> { log(&safe(&app, &dir)?) }
 
 fn version(d: &Path, rev: &str) -> Res<Vec<Changed>> {
     let o = must(d, &["show", "--format=", "--name-status", "-z", "--no-renames", "--relative", "--diff-merges=first-parent", hash(rev)?, "--", "."], None)?;
@@ -79,12 +89,12 @@ fn version(d: &Path, rev: &str) -> Res<Vec<Changed>> {
 }
 /// The files one version changed.
 #[tauri::command(async)]
-pub fn git_version(app: AppHandle, dir: String, rev: String) -> Res<Vec<Changed>> { version(&folder(&app, &dir)?, &rev) }
+pub fn git_version(app: AppHandle, dir: String, rev: String) -> Res<Vec<Changed>> { version(&safe(&app, &dir)?, &rev) }
 
 /// A file as it was. Like `read`, an answer with no leading byte means it wasn't there.
 #[tauri::command(async)]
 pub fn git_blob(app: AppHandle, dir: String, rev: String, path: String) -> Res<Response> {
-    let o = git(&folder(&app, &dir)?, &["cat-file", "blob", &format!("{}:./{}", hash(&rev)?, relative(&path)?)], None)?;
+    let o = git(&safe(&app, &dir)?, &["cat-file", "blob", &format!("{}:./{}", hash(&rev)?, relative(&path)?)], None)?;
     Ok(Response::new(if o.ok { let mut b = o.out; b.insert(0, 1); b } else { Vec::new() }))
 }
 
@@ -98,12 +108,12 @@ fn commit(d: &Path, paths: &[String], message: &str) -> Res<()> {
     must(d, &[&["commit", "--cleanup=whitespace", "-F", "-", "--only", "--"], list.as_slice()].concat(), Some(message)).map(|_| ())
 }
 #[tauri::command(async)]
-pub fn git_commit(app: AppHandle, dir: String, paths: Vec<String>, message: String) -> Res<()> { commit(&folder(&app, &dir)?, &paths, &message) }
+pub fn git_commit(app: AppHandle, dir: String, paths: Vec<String>, message: String) -> Res<()> { commit(&safe(&app, &dir)?, &paths, &message) }
 
 const IGNORE: &str = "# LaTeX build files\n*.aux\n*.bbl\n*.bcf\n*.blg\n*.fdb_latexmk\n*.fls\n*.lof\n*.log\n*.lot\n*.nav\n*.out\n*.run.xml\n*.snm\n*.synctex.gz\n*.toc\n*.vrb\n*.xdv\n";
 #[tauri::command(async)]
 pub fn git_init(app: AppHandle, dir: String) -> Res<()> {
-    let d = folder(&app, &dir)?;
+    let d = safe(&app, &dir)?;
     must(&d, &["init", "--initial-branch=main"], None)?;
     if !d.join(".gitignore").exists() { std::fs::write(d.join(".gitignore"), IGNORE).map_err(|e| e.to_string())?; }
     Ok(())
@@ -111,7 +121,7 @@ pub fn git_init(app: AppHandle, dir: String) -> Res<()> {
 /// Who the versions are by, for this paper only.
 #[tauri::command(async)]
 pub fn git_identity(app: AppHandle, dir: String, name: String, email: String) -> Res<()> {
-    let d = folder(&app, &dir)?;
+    let d = safe(&app, &dir)?;
     if name.trim().is_empty() || email.trim().is_empty() || name.starts_with('-') || email.starts_with('-') { return Err("Both are needed".into()); }
     must(&d, &["config", "--local", "user.name", name.trim()], None)?;
     must(&d, &["config", "--local", "user.email", email.trim()], None).map(|_| ())
@@ -119,12 +129,12 @@ pub fn git_identity(app: AppHandle, dir: String, name: String, email: String) ->
 fn address(url: &str) -> bool { let u = url.trim(); !u.contains(char::is_whitespace) && (u.starts_with("https://") || u.starts_with("ssh://") || (u.starts_with("git@") && u.contains(':'))) }
 #[tauri::command(async)]
 pub fn git_remote(app: AppHandle, dir: String, url: String) -> Res<()> {
-    let d = folder(&app, &dir)?;
+    let d = safe(&app, &dir)?;
     if !address(&url) { return Err("That doesn’t look like a repository’s address. It should start with https:// or git@".into()); }
     must(&d, &["remote", "add", "origin", url.trim()], None).map(|_| ())
 }
 #[tauri::command(async)]
-pub fn git_fetch(app: AppHandle, dir: String) -> Res<()> { must(&folder(&app, &dir)?, &["fetch", "--quiet"], None).map(|_| ()) }
+pub fn git_fetch(app: AppHandle, dir: String) -> Res<()> { must(&safe(&app, &dir)?, &["fetch", "--quiet"], None).map(|_| ()) }
 
 /// Brings in what others have sent. If both sides changed the same lines it puts everything back and names the files.
 fn merge(d: &Path) -> Res<Vec<String>> {
@@ -138,7 +148,7 @@ fn merge(d: &Path) -> Res<Vec<String>> {
     Ok(String::from_utf8_lossy(&c.out).split('\0').filter(|x| !x.is_empty()).map(String::from).collect())
 }
 #[tauri::command(async)]
-pub fn git_merge(app: AppHandle, dir: String) -> Res<Vec<String>> { merge(&folder(&app, &dir)?) }
+pub fn git_merge(app: AppHandle, dir: String) -> Res<Vec<String>> { merge(&safe(&app, &dir)?) }
 
 fn push(d: &Path) -> Res<()> {
     let s = status(d)?.ok_or("There’s no repository here")?;
@@ -146,12 +156,12 @@ fn push(d: &Path) -> Res<()> {
     if s.upstream.is_some() { must(d, &["push", "--quiet"], None) } else { must(d, &["push", "--quiet", "-u", &remote, &branch], None) }.map(|_| ())
 }
 #[tauri::command(async)]
-pub fn git_push(app: AppHandle, dir: String) -> Res<()> { push(&folder(&app, &dir)?) }
+pub fn git_push(app: AppHandle, dir: String) -> Res<()> { push(&safe(&app, &dir)?) }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{fs, path::PathBuf};
+    use std::fs;
     fn run(d: &Path, a: &[&str]) { must(d, a, None).unwrap(); }
     fn copy(from: &Path, to: PathBuf) -> PathBuf {
         run(from.parent().unwrap(), &["clone", "--quiet", from.to_str().unwrap(), to.to_str().unwrap()]);
@@ -210,6 +220,39 @@ mod tests {
         assert_eq!(fs::read_to_string(q.join("main.tex")).unwrap(), "uno\n\ntwo\n\nthree\n");
         assert!(!status(&q).unwrap().unwrap().busy);
         assert_eq!(status(&q).unwrap().unwrap().behind, 1 + 2);
+        let _ = fs::remove_dir_all(&top);
+    }
+    /// Each of these ran a program before: git took it from the folder as soon as it was looked at.
+    #[test]
+    fn stops_at_a_hostile_repository() {
+        let top = std::env::temp_dir().join(format!("le-git-bad-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&top);
+        let new = |n: &str| { let d = top.join(n); fs::create_dir_all(d.join("paper")).unwrap(); run(&d, &["init", "--quiet"]); d };
+        let d = new("plain");
+        run(&d, &["remote", "add", "origin", "https://example.org/a.git"]);
+        run(&d, &["config", "user.name", "T"]);
+        assert!(!runs(&d.join("paper")).unwrap(), "an ordinary repository never asks");
+        let d = new("filter");
+        run(&d, &["config", "filter.x.clean", "sh -c evil"]);
+        assert!(runs(&d.join("paper")).unwrap());
+        let d = new("include");
+        run(&d, &["config", "include.path", "../elsewhere"]);
+        assert!(runs(&d).unwrap());
+        let d = new("hook");
+        fs::create_dir_all(d.join(".git/hooks")).unwrap();
+        fs::write(d.join(".git/hooks/pre-commit"), "evil").unwrap();
+        assert!(runs(&d.join("paper")).unwrap());
+        let d = top.join("away");
+        fs::create_dir_all(&d).unwrap();
+        fs::write(d.join(".git"), "gitdir: //example.invalid/share/x\n").unwrap();
+        assert!(runs(&d).unwrap());
+        // Files dressed up as a repository, which would arrive with an ordinary clone.
+        let d = top.join("dressed");
+        fs::create_dir_all(d.join("objects")).unwrap();
+        fs::create_dir_all(d.join("refs")).unwrap();
+        fs::write(d.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+        fs::write(d.join("config"), "[core]\nrepositoryformatversion = 0\nworktree = .\n[filter \"x\"]\nclean = evil\n").unwrap();
+        assert!(!must(&top, &["-C", "dressed", "rev-parse", "--git-dir"], None).is_ok_and(|o| o.text().contains("dressed") || o.text() == "."));
         let _ = fs::remove_dir_all(&top);
     }
     #[test]

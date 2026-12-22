@@ -1,6 +1,7 @@
 //! Turns a paper into pages with the LaTeX already installed. The programs and their options are fixed here.
+//! LuaLaTeX and biber can run code from the paper, so they wait until its folder is trusted.
 //! Everything LaTeX makes goes in the app's own cache, so the paper's folder stays as the person left it.
-use crate::files::{folder, inside, listed, put, told, unescape, Res};
+use crate::{files::{folder, inside, listed, put, told, unescape, Res}, trust};
 use serde::Serialize;
 use std::{
     collections::HashSet,
@@ -71,6 +72,7 @@ fn run(p: &Press, mut c: Command, limit: u64) -> Res<bool> {
     c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(&mut c, 0x0800_0000); // no console window
+    c.env("NoDefaultCurrentDirectoryInExePath", "1"); // never a program found in the paper's folder
     let start = Instant::now();
     if p.stop.load(Ordering::SeqCst) { return Err(STOPPED.into()); }
     *p.child.lock().unwrap() = Some(c.spawn().map_err(told)?);
@@ -99,8 +101,9 @@ fn run(p: &Press, mut c: Command, limit: u64) -> Res<bool> {
     }
 }
 
-fn build(press: &Press, x: &Paper, engine: &str, get: bool, tell: &dyn Fn(&str)) -> Res<Made> {
+fn build(press: &Press, x: &Paper, engine: &str, get: bool, trusted: bool, tell: &dyn Fn(&str)) -> Res<Made> {
     if !ENGINES.contains(&engine) { return Err("No such engine".into()); }
+    if engine == "lualatex" && !trusted { return Err(trust::NEEDED.into()); }
     let exe = program(engine).ok_or("NO_LATEX")?;
     let (miktex, start, clock) = (is_miktex(&exe), SystemTime::now() - Duration::from_secs(2), Instant::now());
     fs::create_dir_all(&x.out).map_err(told)?;
@@ -150,6 +153,8 @@ fn build(press: &Press, x: &Paper, engine: &str, get: bool, tell: &dyn Fn(&str))
             let name = if biber { "biber" } else { "bibtex" };
             match program(name) {
                 None => refs = Some(format!("{name} isn’t installed, so the references can’t be made. Install the {name} package.")),
+                // Biber builds code from what the paper gives it, in too many places to check.
+                Some(_) if biber && !trusted => refs = Some(trust::NEEDED.into()),
                 Some(exe) => {
                     let mut c = Command::new(&exe);
                     if biber { c.current_dir(&x.cwd).arg("--input-directory").arg(&x.out).arg("--output-directory").arg(&x.out).arg(&x.stem); }
@@ -184,7 +189,7 @@ pub fn tex_make(app: AppHandle, press: State<Press>, dir: String, root: String, 
     let x = paper(folder(&app, &dir)?, &root, &cache(&app)?)?;
     if press.busy.swap(true, Ordering::SeqCst) { return Err("LaTeX is already at work".into()); }
     press.stop.store(false, Ordering::SeqCst);
-    let made = build(&press, &x, &engine, get, &|t| { let _ = app.emit("press", t); });
+    let made = build(&press, &x, &engine, get, trust::is(&app, &dir), &|t| { let _ = app.emit("press", t); });
     press.busy.store(false, Ordering::SeqCst);
     made
 }
@@ -254,7 +259,7 @@ mod tests {
         fs::create_dir_all(top.join("paper/chapters")).unwrap();
         (top.join("paper"), top.join("cache"))
     }
-    fn make(d: &Path, c: &Path) -> Made { build(&Press::default(), &paper(d.into(), "main.tex", c).unwrap(), "pdflatex", false, &|_| {}).unwrap() }
+    fn make(d: &Path, c: &Path) -> Made { build(&Press::default(), &paper(d.into(), "main.tex", c).unwrap(), "pdflatex", false, false, &|_| {}).unwrap() }
     #[test]
     fn makes_pages_with_references_and_leaves_the_folder_alone() {
         if program("pdflatex").is_none() { return; }
@@ -283,10 +288,26 @@ mod tests {
             if program(e).is_none() || (e == "lualatex" && std::env::var_os("LUA").is_none()) { return; }
             let (d, c) = set(e);
             fs::write(d.join("main.tex"), "\\documentclass{article}\\begin{document}Hello\\end{document}").unwrap();
-            let m = build(&Press::default(), &paper(d.clone(), "main.tex", &c).unwrap(), e, false, &|_| {}).unwrap();
+            let m = build(&Press::default(), &paper(d.clone(), "main.tex", &c).unwrap(), e, false, true, &|_| {}).unwrap();
             assert!(m.pdf, "{e}: {}", m.log);
             let _ = fs::remove_dir_all(d.parent().unwrap());
         }); });
+    }
+    #[test]
+    fn code_in_a_paper_waits_for_trust() {
+        let (d, c) = set("trust");
+        fs::write(d.join("main.tex"), "x").unwrap();
+        let try_it = |engine: &str, trusted: bool| build(&Press::default(), &paper(d.clone(), "main.tex", &c).unwrap(), engine, false, trusted, &|_| {});
+        assert_eq!(try_it("lualatex", false).err().unwrap(), trust::NEEDED);
+        if program("pdflatex").is_some() && program("biber").is_some() {
+            // Writes the file itself, as a hostile paper could, so biblatex isn't needed.
+            fs::write(d.join("main.tex"), "\\documentclass{article}\\begin{document}\\newwrite\\f\\immediate\\openout\\f=main.bcf \\immediate\\write\\f{x}\\immediate\\closeout\\f Hi\\end{document}").unwrap();
+            let m = try_it("pdflatex", false).unwrap();
+            assert!(m.pdf, "the pages still come");
+            assert_eq!(m.refs.as_deref(), Some(trust::NEEDED));
+            assert!(try_it("pdflatex", true).unwrap().refs.is_some_and(|r| r != trust::NEEDED), "biber ran, and found nothing it could read");
+        }
+        let _ = fs::remove_dir_all(d.parent().unwrap());
     }
     #[test]
     fn can_be_stopped_and_refuses_odd_names() {
@@ -295,7 +316,7 @@ mod tests {
         if program("pdflatex").is_some() {
             let p = Press::default();
             std::thread::scope(|s| {
-                let run = s.spawn(|| build(&p, &paper(d.clone(), "main.tex", &c).unwrap(), "pdflatex", false, &|_| {}));
+                let run = s.spawn(|| build(&p, &paper(d.clone(), "main.tex", &c).unwrap(), "pdflatex", false, false, &|_| {}));
                 std::thread::sleep(Duration::from_millis(2500));
                 p.stop.store(true, Ordering::SeqCst);
                 assert_eq!(run.join().unwrap().err().unwrap(), STOPPED);
@@ -303,7 +324,7 @@ mod tests {
         }
         fs::write(d.join("a%b.tex"), "x").unwrap();
         for f in ["a%b.tex", "../main.tex", "refs.bib", "none.tex"] { assert!(paper(d.clone(), f, &c).is_err(), "{f}"); }
-        assert!(build(&Press::default(), &paper(d.clone(), "main.tex", &c).unwrap(), "cmd", false, &|_| {}).is_err());
+        assert!(build(&Press::default(), &paper(d.clone(), "main.tex", &c).unwrap(), "cmd", false, true, &|_| {}).is_err());
         let _ = fs::remove_dir_all(d.parent().unwrap());
     }
 }

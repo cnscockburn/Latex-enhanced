@@ -18,7 +18,11 @@ export interface Git {
   /** Gives the files both sides changed in the same place. If there are any, nothing was brought in. */
   merge(): Promise<string[]>;
   push(): Promise<void>;
+  /** Asks the person, in a window of the app's own, whether this folder may run programs. */
+  trust(): Promise<boolean>;
 }
+/** What a command answers when the folder could run code and hasn't been trusted. */
+export const needsTrust = (e: unknown) => /NEEDS_TRUST/.test(String((e as Error)?.message ?? e));
 /** When something happened, as you would say it. */
 export function ago(then: number, now = Date.now() / 1000): string {
   const s = Math.max(0, now - then), d = new Date(then * 1000), t = new Date(now * 1000), day = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime(), days = Math.round((day(t) - day(d)) / 864e5);
@@ -32,6 +36,7 @@ export function ago(then: number, now = Date.now() / 1000): string {
 /** What git said, for someone who doesn't want to know how git works. */
 export function plainly(e: unknown): string {
   const t = String((e as Error)?.message ?? e).trim();
+  if (needsTrust(e)) return "This folder’s git settings can run programs on your computer, so nothing has been read yet. Trust it only if you know who set it up.";
   if (/would be overwritten by merge|local changes|index contains uncommitted/i.test(t)) return "Someone else changed a file that you have changed too. Commit your changes first, then pull.";
   if (/rejected|non-fast-forward|fetch first/i.test(t)) return "Someone has pushed since you last pulled. Pull first, then push.";
   if (/could not resolve host|unable to access|timed out|connection/i.test(t) && !/403|404/.test(t)) return "The repository couldn’t be reached. Check your connection.";

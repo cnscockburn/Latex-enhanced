@@ -1,0 +1,69 @@
+# Tests every push. On main, and for a commit whose message says [installer], it also builds and tries the installer.
+name: Check
+on:
+  push:
+    branches: ["**"]
+  schedule:
+    - cron: "0 6 * * 1" # Mondays: newly found weaknesses in packages
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  page:
+    name: Editor
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+
+  weaknesses:
+    name: Known weaknesses
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: npm audit --audit-level=moderate
+        if: always()
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/cargo-audit
+          key: cargo-audit-0.22-${{ runner.os }}
+      - run: command -v cargo-audit || cargo install cargo-audit --version "^0.22" --locked
+      - run: cargo audit --file src-tauri/Cargo.lock
+
+  app:
+    name: Windows app
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            src-tauri/target
+          key: app-${{ hashFiles('src-tauri/Cargo.lock') }}
+          restore-keys: app-
+      # The app holds the page inside it, so there has to be one, even an empty one.
+      - run: New-Item -ItemType Directory -Force dist | Out-Null
+      - run: cargo test --locked
+        working-directory: src-tauri
+      - run: cargo clippy --locked --all-targets -- -D warnings
+        working-directory: src-tauri
+
+  installer:
+    needs: [page, app]
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || contains(github.event.head_commit.message, '[installer]')))
+    uses: ./.github/workflows/installer.yml

@@ -10,6 +10,7 @@ export interface Made { pdf: boolean; log: string; miktex: boolean; seconds: num
 /** LaTeX, as this computer has it. */
 export interface Press {
   make(root: string, engine: string, get: boolean): Promise<Made>; stop(): void;
+  /** Asks the person, in a window of the app's own, whether this folder may run programs. */ trust(): Promise<boolean>;
   read(root: string, what: "pdf" | "synctex.gz" | "bbl"): Promise<Uint8Array<ArrayBuffer> | null>;
   /** Asks where, and gives the path it was saved to. */ save(root: string, name: string): Promise<string | null>;
   /** Told what LaTeX is doing. */ on(f: (t: string) => void): void;
@@ -109,14 +110,15 @@ export class Pages {
       this.miktex = m.miktex; this.problems = readLog(m.log, [...texts.keys()], texts);
       // LaTeX only notices at the very end. Where it began is more use.
       for (const p of this.problems) if (p.begun) for (const [path, text] of texts) if (text.split("\n")[p.begun.line - 1]?.includes(`\\begin{${p.begun.env}}`)) { p.path = path; p.line = p.begun.line; break; }
-      if (m.refs && !this.problems.some((p) => p.kind === "stop")) this.problems.unshift({ kind: "stop", say: /isn’t installed/.test(m.refs) ? m.refs : "The reference list couldn’t be made. Look for a missing comma or bracket in your references.", raw: m.refs });
+      if (m.refs === "NEEDS_TRUST") (this.problems = this.problems.filter((p) => p.miss !== "cite")).unshift({ kind: "stop", trust: true, say: "The references are waiting for you. This paper makes them with biber, which can also run code from the paper.", raw: "" });
+      else if (m.refs && !this.problems.some((p) => p.kind === "stop")) this.problems.unshift({ kind: "stop", say: /isn’t installed/.test(m.refs) ? m.refs : "The reference list couldn’t be made. Look for a missing comma or bracket in your references.", raw: m.refs });
       if (m.pdf) {
         const [pdf, zipped] = await Promise.all([d.press.read(d.root, "pdf"), d.press.read(d.root, "synctex.gz")]);
         if (pdf && n === this.turn) { this.from = texts; this.good = true; this.old_ = false; this.links = zipped ? await this.link(zipped, [...texts.keys()]) : null; await this.lay(pdf); }
       } else if (!this.problems.some((p) => p.kind === "stop" || p.kind === "need")) this.problems.unshift({ kind: "stop", say: m.log ? "LaTeX stopped before it made any pages." : `${{ pdflatex: "LaTeX", xelatex: "XeLaTeX", lualatex: "LuaLaTeX" }[d.engine] ?? "LaTeX"}, which this paper needs, couldn’t start.${m.miktex ? " Open MiKTeX Console and check for updates to finish setting it up." : ""}`, raw: m.log.slice(-600) || "nothing" });
     } catch (e) {
       const t = (e as Error).message;
-      if (t === "NO_LATEX") this.none(); else if (t !== "Stopped") this.problems = [{ kind: "stop", say: t, raw: t }]; else said = "Stopped";
+      if (t === "NO_LATEX") this.none(); else if (t === "NEEDS_TRUST") this.problems = [{ kind: "stop", trust: true, say: "This paper uses LuaLaTeX, which can also run code from the paper, so it is waiting for you.", raw: "" }]; else if (t !== "Stopped") this.problems = [{ kind: "stop", say: t, raw: t }]; else said = "Stopped";
     } finally {
       this.saving = false; clearInterval(this.clock); this.busy = false; this.dom.classList.remove("busy", "slow");
       const now = this.x.desk()?.texts;
@@ -155,13 +157,14 @@ export class Pages {
       const by = new Map<string, Problem[]>();
       for (const p of at) { const n = name(p); if (n) by.set(n, [...(by.get(n) ?? []), p]); }
       const places = [...by].map(([n, ps]) => { let i = 0; const b = button("pg-at", () => go(ps[i++ % ps.length]), n, ...(ps.length > 1 ? [el("span", "pg-n", `${ps.length} times`)] : [])); b.title = "Go to it"; return b; });
-      const r = el("div", `pg-row ${cls}`, el("div", "pg-what", what), el("div", "pg-places", ...places)); if (at[0]) r.title = `LaTeX says: ${at[0].raw.slice(0, 300)}`; return r;
+      const r = el("div", `pg-row ${cls}`, el("div", "pg-what", what), el("div", "pg-places", ...places)); if (at[0]?.raw) r.title = `LaTeX says: ${at[0].raw.slice(0, 300)}`; return r;
     };
     const part = (title: string, rows: HTMLElement[]) => (rows.length ? [el("section", "", el("h3", "", title), ...rows)] : []);
     const missing = (kind: Problem["miss"]) => { const by = new Map<string, Problem[]>(); for (const p of of((x) => x.miss === kind)) by.set(p.key!, [...(by.get(p.key!) ?? []), p]); return [...by].map(([k, ps]) => row("gap", el("code", "", k), ps)); };
     const gaps = [part("Labels that don’t exist", missing("label")), part("References that don’t exist", missing("cite")), part("Labels used twice", missing("twice"))];
     const get = need.some((p) => p.pack) ? [el("p", "pg-get", ...(this.miktex ? [button("act r-go", () => void this.make(true), need.length > 1 ? "Install them" : "Install it"), el("span", "quiet", "MiKTeX downloads it, and anything else the paper needs.")] : [el("span", "quiet", "In a terminal, run "), el("code", "", `tlmgr install ${[...new Set(need.flatMap((p) => p.pack ?? []))].join(" ")}`)]))] : [];
-    this.list.replaceChildren(...part("Not installed", [...need.map((p) => row("need", p.say, [])), ...get]), ...part("Mistakes", stop.map((p) => row("stop", p.say, [p]))), ...gaps.flat(), ...part("Lines that run into the margin", look.map((p) => row("look", `By ${p.over} mm`, [p]))));
+    const ask = stop.filter((p) => p.trust), trusting = ask.length ? [el("p", "pg-get", button("act r-go", () => void d?.press.trust().then((yes) => { if (yes) void this.make(); }), "Trust this folder…"), el("span", "quiet", "Do this if you made the paper, or know who did."))] : [];
+    this.list.replaceChildren(...part("Waiting for you", [...ask.map((p) => row("stop", p.say, [])), ...trusting]), ...part("Not installed", [...need.map((p) => row("need", p.say, [])), ...get]), ...part("Mistakes", stop.filter((p) => !p.trust).map((p) => row("stop", p.say, [p]))), ...gaps.flat(), ...part("Lines that run into the margin", look.map((p) => row("look", `By ${p.over} mm`, [p]))));
     const n = this.list.querySelectorAll(".pg-row").length, hard = [...need, ...stop].map((p) => `${p.say}${p.path}`).join("|");
     this.look.hidden = !n; this.look.textContent = `${many(n, "thing")} to look at`; this.look.classList.toggle("bad", !!hard);
     this.unfold(!!n && ((!!hard && hard !== this.known) || !this.list.hidden)); this.known = hard;
