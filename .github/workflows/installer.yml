@@ -1,0 +1,38 @@
+# Builds the installer from a clean copy, installs it, and checks that the installed app works.
+name: Installer
+on:
+  workflow_call:
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and try it
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24 }
+      - run: npm ci
+      - run: npm run app:build -- -- --locked
+      - name: Install it and try it
+        run: |
+          $setup = Get-ChildItem src-tauri/target/release/bundle/nsis/*-setup.exe
+          Start-Process $setup.FullName -ArgumentList '/S' -Wait
+          node tools/smoke.mjs "$env:LOCALAPPDATA/Latex-enhanced/latex-enhanced.exe"
+          if ($LASTEXITCODE) { exit 1 }
+          Start-Process "$env:LOCALAPPDATA/Latex-enhanced/uninstall.exe" -ArgumentList '/S' -Wait
+          $until = (Get-Date).AddSeconds(30)
+          while ((Test-Path "$env:LOCALAPPDATA/Latex-enhanced/latex-enhanced.exe") -and (Get-Date) -lt $until) { Start-Sleep 1 }
+          if (Test-Path "$env:LOCALAPPDATA/Latex-enhanced/latex-enhanced.exe") { throw 'It did not uninstall' }
+          "$((Get-FileHash $setup).Hash.ToLower())  $($setup.Name)" | Out-File -Encoding ascii "$($setup.DirectoryName)/SHA256SUMS.txt"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: installer
+          path: |
+            src-tauri/target/release/bundle/nsis/*-setup.exe
+            src-tauri/target/release/bundle/nsis/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 14

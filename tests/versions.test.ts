@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { compare, runs } from "../src/diff";
-import { ago, plainly } from "../src/git";
+import { ago, needsTrust, plainly } from "../src/git";
 
 const show = (a: string, b: string) => compare(a, b).map((p) => p.pieces.map((x) => (x.s < 0 ? `[-${x.t}-]` : x.s ? `[+${x.t}+]` : x.t)).join(""));
 it("finds the shortest change, whichever way it goes", () => {
@@ -36,4 +36,6 @@ it("speaks plainly", () => {
   expect([10, 600, 7200, 90000, 86400 * 30].map((s) => ago(now - s, now))).toEqual(["Just now", "10 minutes ago", "Today at 10:00", "Yesterday at 11:00", "11 May"]);
   expect(plainly(new Error("! [rejected] main -> main (fetch first)"))).toMatch(/Pull first/);
   expect(plainly("fatal: something odd\nmore")).toBe("something odd");
+  expect(needsTrust(new Error("NEEDS_TRUST"))).toBe(true);
+  expect(plainly(new Error("NEEDS_TRUST"))).toMatch(/run programs/);
 });

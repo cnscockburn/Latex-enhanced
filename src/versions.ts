@@ -1,6 +1,6 @@
 /** What has changed in the paper, its history, and sharing it: git, shown as prose. */
 import { compare, type Passage, type Piece } from "./diff";
-import { ago, plainly, type Changed, type Git, type How, type Status, type Version } from "./git";
+import { ago, needsTrust, plainly, type Changed, type Git, type How, type Status, type Version } from "./git";
 import type { Doc } from "./parse";
 import { el, richText } from "./render";
 
@@ -64,7 +64,7 @@ export class Versions {
       this.files = st ? [...st.files, ...this.x.unsaved.filter((p) => !listed.has(p)).map((path): Changed => ({ path, how: "M" }))] : [];
       if (first) this.on.clear();
       for (const f of this.files) if ((first || !was.has(f.path)) && this.x.ours(f.path)) this.on.add(f.path);
-    } catch (e) { this.st = null; this.box.replaceChildren(el("div", "map-in", el("header", "", el("h2", "", "Changes"), el("div", "map-do", button("act", () => this.close(), "Close"))), el("p", "bad", plainly(e)))); return; }
+    } catch (e) { this.st = null; this.box.replaceChildren(el("div", "map-in", el("header", "", el("h2", "", "Changes"), el("div", "map-do", button("act", () => this.close(), "Close"))), el("p", "bad", plainly(e)), ...(needsTrust(e) ? [el("p", "", button("act r-go", () => void this.x.git.trust().then((yes) => { if (yes) void this.fresh(true); }), "Trust this folder…"))] : []))); return; }
     if (this.lit && !this.log.some((v) => v.id === this.lit)) this.lit = null;
     this.frame();
   }

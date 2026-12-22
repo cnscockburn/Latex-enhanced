@@ -89,7 +89,10 @@ pub fn new_folder(app: AppHandle, window: WebviewWindow, name: String) -> Res<Op
     let Some(p) = app.dialog().file().set_parent(&window).set_title(format!("Where should the new folder “{name}” go?")).blocking_pick_folder() else { return Ok(None) };
     let d = p.into_path().map_err(|e| e.to_string())?.join(&name);
     make(&d, &name)?;
-    Ok(Some(allow(&app, &d)))
+    let dir = allow(&app, &d);
+    // Empty and made here, so nothing in it came from anyone else.
+    crate::trust::add(&app, &dir)?;
+    Ok(Some(dir))
 }
 fn split(app: &AppHandle, p: &Path) -> Option<Chosen> { Some(Chosen { dir: allow(app, p.parent()?), root: p.file_name()?.to_string_lossy().to_string() }) }
 #[tauri::command(async)]
@@ -164,10 +167,16 @@ pub fn write(app: AppHandle, request: Request<'_>) -> Res<Option<u64>> {
     put(&p, b)?;
     Ok(when(&p))
 }
+/// What a paper is made of. The page can't make or delete anything else, such as a program.
+fn papery(p: &Path) -> Res<()> {
+    let ok = p.extension().is_some_and(|x| ["tex", "bib", "sty", "cls", "bst", "tikz", "pdf", "png", "jpg", "jpeg", "svg", "eps", "csv"].iter().any(|k| x.eq_ignore_ascii_case(k)));
+    if ok { Ok(()) } else { Err("That isn’t a kind of file a paper uses".into()) }
+}
 /// Makes a new file. False if there is one already.
 #[tauri::command(async)]
 pub fn add(app: AppHandle, request: Request<'_>) -> Res<bool> {
     let (p, _, b) = sent(&app, &request)?;
+    papery(&p)?;
     if let Some(d) = p.parent() { fs::create_dir_all(d).map_err(told)?; }
     match fs::OpenOptions::new().write(true).create_new(true).open(&p) {
         Ok(mut f) => f.write_all(b).map(|_| true).map_err(told),
@@ -176,7 +185,11 @@ pub fn add(app: AppHandle, request: Request<'_>) -> Res<bool> {
     }
 }
 #[tauri::command(async)]
-pub fn remove(app: AppHandle, dir: String, path: String) -> Res<()> { fs::remove_file(inside(&folder(&app, &dir)?, &path)?).map_err(told) }
+pub fn remove(app: AppHandle, dir: String, path: String) -> Res<()> {
+    let p = inside(&folder(&app, &dir)?, &path)?;
+    papery(&p)?;
+    fs::remove_file(p).map_err(told)
+}
 #[tauri::command(async)]
 pub fn stamp(app: AppHandle, dir: String, path: String) -> Res<Option<u64>> { Ok(when(&inside(&folder(&app, &dir)?, &path)?)) }
 
@@ -219,6 +232,8 @@ mod tests {
     fn never_reuses_a_folder() { let d = std::env::temp_dir().join(format!("le-new-{}", std::process::id())); assert!(make(&d, "x").is_ok()); assert!(make(&d, "x").unwrap_err().contains("already")); fs::remove_dir(&d).unwrap(); }
     #[test]
     fn names() { for n in ["on-keeping-a-skill", "naïve"] { assert!(one_name(n)); } for n in ["", "..", "a/b", r"a\b", "c:", "a b"] { assert!(!one_name(n), "{n}"); } }
+    #[test]
+    fn only_papers() { for n in ["a.tex", "b/c.PNG"] { assert!(papery(Path::new(n)).is_ok()); } for n in ["a.bat", "a.tex.exe", "tex", ".gitattributes", ".latexmkrc"] { assert!(papery(Path::new(n)).is_err(), "{n}"); } }
     #[test]
     fn unescapes() { assert_eq!(unescape("a%20b/%C3%A9%"), "a b/é%"); }
 }

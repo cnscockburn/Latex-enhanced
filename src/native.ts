@@ -16,12 +16,12 @@ const versions = (dir: string): Git => ({
   status: () => ask<Status | null>("git_status", { dir }), log: () => ask<Version[]>("git_log", { dir }), version: (rev) => ask<Changed[]>("git_version", { dir, rev }),
   blob: async (rev, path) => bytes(await ask<ArrayBuffer>("git_blob", { dir, rev, path })),
   commit: (paths, message) => ask("git_commit", { dir, paths, message }), init: () => ask("git_init", { dir }), identity: (name, email) => ask("git_identity", { dir, name, email }), setRemote: (url) => ask("git_remote", { dir, url }),
-  fetch: () => ask("git_fetch", { dir }), merge: () => ask<string[]>("git_merge", { dir }), push: () => ask("git_push", { dir }),
+  fetch: () => ask("git_fetch", { dir }), merge: () => ask<string[]>("git_merge", { dir }), push: () => ask("git_push", { dir }), trust: () => ask<boolean>("trust", { dir }),
 });
 let heard: (t: string) => void = () => {};
 if (inApp) void listen<string>("press", (e) => heard(e.payload));
 const latex = (dir: string): Press => ({
-  make: (root, engine, get) => ask<Made>("tex_make", { dir, root, engine, get }), stop: () => void ask("tex_stop").catch(() => {}),
+  make: (root, engine, get) => ask<Made>("tex_make", { dir, root, engine, get }), trust: () => ask<boolean>("trust", { dir }), stop: () => void ask("tex_stop").catch(() => {}),
   read: async (root, what) => bytes(await ask<ArrayBuffer>("tex_read", { dir, root, what })), save: (root, name) => ask<string | null>("tex_save", { dir, root, name }), on: (f) => { heard = f; },
 });
 export const saveZip = (name: string, b: Uint8Array<ArrayBuffer>) => invoke<string | null>("save_zip", b, { headers: { "x-name": encodeURIComponent(name) } }).catch((e) => { throw new Error(String(e)); });

@@ -1,0 +1,46 @@
+# Security
+
+What the app protects against, and what it doesn't. Last looked at on 22 December 2026, by attacking it: hostile papers and repositories were made and opened, and anything that worked became a test.
+
+## The risk
+
+The app opens papers other people wrote, runs LaTeX and git on them, and can write to disk. So the attacker to think about is someone who sends you a paper.
+
+## Trust
+
+A folder can bring code of its own. None of it runs until you trust the folder, in a Windows dialog that the page can't answer. Papers you start in the app are trusted from the beginning. The list is in `%APPDATA%\io.github.cnscockburn.latex-enhanced\trusted.json`; delete a line to stop trusting a folder.
+
+It asks only for:
+
+- **Git settings that can name a program**, hooks, and repositories that lead to another computer. Ordinary settings are listed in `src-tauri/src/trust.rs`; anything not listed counts as risky.
+- **LuaLaTeX**, which runs Lua from the paper.
+- **biber**, which builds and runs Perl from the paper's own data in several places.
+
+Trust covers the folder from then on, including what others later push to it.
+
+## Found and fixed
+
+| What | Before | Now |
+| --- | --- | --- |
+| A repository's `filter` setting | Ran a program when the paper's menu was opened | Waits for trust |
+| A repository's `gpg.program` setting, and hooks | Ran a program when Changes was opened, or on commit | Waits for trust |
+| Files dressed up as a repository inside a paper | Git took settings from them | Never taken as a repository |
+| Rules or data for biber in a paper | Ran code when the pages were made | Waits for trust |
+| LuaLaTeX papers | Ran Lua when the pages were made | Waits for trust |
+| The page's own reach | Could make or delete any kind of file in an open folder | Only the kinds a paper is made of |
+
+Tried, and already safe: leaving the paper's folder by `..`, links, short names or streams; reaching `.git`; script in maths, text or macros; endless macros; programs planted beside the paper for LaTeX to find; LaTeX writing outside its folder; the window being sent to another site; the page reaching other sites.
+
+## Known limits
+
+- LaTeX can read any file you can, and print it in the PDF. Look at a stranger's PDF before you send it on.
+- LaTeX can ask for a file on another computer when it makes pages, which can tell that computer who you are.
+- The page can change any existing file in an open folder, whatever its kind.
+- A paper built to do so (tens of thousands of unclosed brackets) can make typing slow.
+- The installer isn't signed, so Windows can't tell people who made it. Compare it with `SHA256SUMS.txt` from the release.
+
+## Kept up by
+
+- Every push is tested. `cargo audit` and `npm audit` also run every Monday.
+- `tools/smoke.mjs` installs nothing and trusts nothing: it opens the finished app and tries the attacks above from inside the page.
+- Dependabot suggests updates once a month.

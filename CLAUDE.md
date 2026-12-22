@@ -12,7 +12,9 @@ A LaTeX editor whose main goal is to be beautiful to read and a pleasure to writ
 - `npm run build`: type check and build to `dist/`
 - `npm run previews`: makes the template pictures again from their printed pages. Needs LaTeX with the packages they use.
 - `npm run app`: the Windows app, on port 5174. `npm run app:build` makes the installer.
-- `cd src-tauri; cargo test`: tests for files and git
+- `cd src-tauri; cargo test`: tests for files, git, LaTeX and trust. `cargo clippy --all-targets -- -D warnings` must pass too.
+- `node tools/smoke.mjs <exe>`: opens the finished app and tries attacks from inside the page. It adds a test paper to the recent ones.
+- The version is only in `package.json`. `npm version` tags it, and pushing the tag drafts a release (`.github/workflows/`). `[installer]` in a commit message builds and tries the installer on a branch.
 
 ## How it works
 
@@ -35,6 +37,7 @@ A LaTeX editor whose main goal is to be beautiful to read and a pleasure to writ
 - The app is the same page in a window. `src/native.ts` is the only file that talks to Rust: it gives a `Place` (`src/file.ts`) backed by the disk, with `git` on it. `inApp` says which one is running.
 - `src-tauri/src/files.rs` reads and writes only inside folders the person chose, never in `.git`. `src-tauri/src/git.rs` runs the installed git with fixed arguments. Don't add a command that takes arguments or paths straight from the page, and nothing that can lose work: no reset, checkout or forced push.
 - `src-tauri/src/tex.rs` runs the installed LaTeX with fixed options, never latexmk (its settings file can run code), and never with shell escape. Everything LaTeX makes goes in the app's cache, never the paper's folder. Packages are downloaded only when the person clicks.
+- `src-tauri/src/trust.rs` decides what a folder may run. Every git command goes through `safe()`, and LuaLaTeX and biber wait for trust. Without it they answer `NEEDS_TRUST`, and the page offers the dialog. Never let the page grant trust itself. `SECURITY.md` records what was tried; add to it when that changes.
 - `src/pages.ts` is the printed pages, `src/texlog.ts` turns LaTeX's log into plain sentences, `src/synctex.ts` links the page with the text, and `src/bundle.ts` packs the files for a journal. `whereIs`, `startOf` and `carry` in `src/project.ts` turn a place in the joined text into a file and line, and back.
 - `countWords` in `src/survey.ts` counts the paper by part. What the total takes in is a setting (`abstract`, `refs`).
 - `src/menu.ts` has the paper's menu, the word count, "How it looks" and the sheet for sending. Ctrl+K opens on a short list; give anything new `deep: true` unless it is a likely next step.

@@ -3,7 +3,7 @@ export interface Problem {
   /** `stop` breaks the page, `gap` leaves a ?? on it, `look` is only about appearance, `need` is something to install. */
   kind: "stop" | "gap" | "look" | "need";
   say: string; path?: string; line?: number;
-  /** A citation or label nothing answers to, or two do. */ key?: string; miss?: "cite" | "label" | "twice"; /** How far into the margin, in mm. */ over?: number; /** The package to install. */ pack?: string; /** What was begun and never ended, and its line in some file. */ begun?: { env: string; line: number }; /** LaTeX's own words. */ raw: string;
+  /** A citation or label nothing answers to, or two do. */ key?: string; miss?: "cite" | "label" | "twice"; /** How far into the margin, in mm. */ over?: number; /** It waits for the person to trust the folder. */ trust?: boolean; /** The package to install. */ pack?: string; /** What was begun and never ended, and its line in some file. */ begun?: { env: string; line: number }; /** LaTeX's own words. */ raw: string;
 }
 const q = (s: string) => `“${s}”`;
 function plain(msg: string, seen: string): Omit<Problem, "raw" | "path" | "line"> | null {
