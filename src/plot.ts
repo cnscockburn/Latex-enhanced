@@ -1,0 +1,147 @@
+/** Reads the simple, common part of a pgfplots axis, and edits single options in it. */
+import { closeBrace, type Span } from "./parse";
+
+export interface Series { points: [number, number][]; dashed: boolean; hidden: boolean; name: string; opts: Span | null; at: number }
+export interface Plot {
+  axis: Span;
+  opts: Span | null;
+  xmin: number; xmax: number; ymin: number; ymax: number;
+  dataMin: number; dataMax: number;
+  grid: boolean;
+  xlabel: string; ylabel: string;
+  series: Series[];
+}
+
+/** Evaluates a pgfplots formula in x (degrees for trigonometry), or returns null if it is not simple arithmetic. */
+export function formula(src: string): ((x: number) => number) | null {
+  const t = src.match(/\d*\.?\d+(?:e[-+]?\d+)?|[a-z]+|\*\*|[-+*/^(),]|\S/gi) ?? [];
+  const FN: Record<string, (v: number) => number> = {
+    sin: (v) => Math.sin((v * Math.PI) / 180), cos: (v) => Math.cos((v * Math.PI) / 180), tan: (v) => Math.tan((v * Math.PI) / 180),
+    exp: Math.exp, ln: Math.log, sqrt: Math.sqrt, abs: Math.abs, deg: (v) => (v * 180) / Math.PI, rad: (v) => (v * Math.PI) / 180,
+  };
+  type F = (x: number) => number;
+  let i = 0;
+  const fail = (): never => { throw new Error("unsupported"); };
+  const sum = (): F => {
+    let a = product();
+    while (t[i] === "+" || t[i] === "-") { const op = t[i++], l = a, r = product(); a = op === "+" ? (x) => l(x) + r(x) : (x) => l(x) - r(x); }
+    return a;
+  };
+  const product = (): F => {
+    let a = unary();
+    while (t[i] === "*" || t[i] === "/") { const op = t[i++], l = a, r = unary(); a = op === "*" ? (x) => l(x) * r(x) : (x) => l(x) / r(x); }
+    return a;
+  };
+  const unary = (): F => { if (t[i] === "-") { i++; const v = unary(); return (x) => -v(x); } return power(); };
+  const power = (): F => { const b = atom(); if (t[i] === "^") { i++; const e = unary(); return (x) => b(x) ** e(x); } return b; };
+  const atom = (): F => {
+    const k = t[i++];
+    if (k === undefined) return fail();
+    if (/^[\d.]/.test(k)) { const v = Number(k); return Number.isFinite(v) ? () => v : fail(); }
+    if (k === "(") { const v = sum(); if (t[i++] !== ")") fail(); return v; }
+    if (k === "x") return (x) => x;
+    if (k === "pi") return () => Math.PI;
+    if (Object.hasOwn(FN, k) && t[i] === "(") { i++; const v = sum(); if (t[i++] !== ")") fail(); return (x) => FN[k](v(x)); }
+    return fail();
+  };
+  try { const f = sum(); return i === t.length ? f : null; } catch { return null; }
+}
+
+interface Opt { key: string; value: string; from: number; to: number; vFrom: number; vTo: number }
+function options(s: string, span: Span | null): Opt[] {
+  if (!span) return [];
+  const out: Opt[] = [];
+  let depth = 0, a = span.from;
+  for (let i = span.from; i <= span.to; i++) {
+    const c = s[i];
+    if (i < span.to && (c === "{" || c === "[")) depth++;
+    else if (i < span.to && (c === "}" || c === "]")) depth--;
+    else if (i === span.to || (c === "," && !depth)) {
+      const raw = s.slice(a, i), eq = raw.indexOf("="), k = (eq < 0 ? raw : raw.slice(0, eq)).trim();
+      if (k) {
+        const from = a + raw.search(/\S/), to = a + raw.trimEnd().length;
+        const vFrom = eq < 0 ? to : a + eq + 1 + (raw.slice(eq + 1).length - raw.slice(eq + 1).trimStart().length);
+        out.push({ key: k, value: s.slice(vFrom, to), from, to, vFrom, vTo: to });
+      }
+      a = i + 1;
+    }
+  }
+  return out;
+}
+
+const strip = (v: string) => v.replace(/^\{([\s\S]*)\}$/, "$1");
+
+/** Null when the figure holds no axis, or one that uses something not understood here. */
+export function readPlot(s: string): Plot | null {
+  const m = /\\begin\{axis\}/.exec(s), e = s.indexOf("\\end{axis}");
+  if (!m || e < 0) return null;
+  let i = m.index + m[0].length, opts: Span | null = null;
+  if (s[i] === "[") { const n = closeBrace(s, i, e, "[", "]"); if (n < 0) return null; opts = { from: i + 1, to: n - 1 }; i = n; }
+  const o = options(s, opts), get = (k: string) => o.find((x) => x.key === k)?.value;
+  const num = (k: string) => { const v = get(k); return v === undefined || v === "" || !Number.isFinite(Number(v)) ? undefined : Number(v); };
+  if (["xmode", "ymode"].some((k) => get(k) === "log")) return null;
+  const series: Series[] = [];
+  const re = /(?<!\\)%.*|\\addplot\+?|\\addlegendentry(?=\{)/g;
+  re.lastIndex = i;
+  for (let a = re.exec(s); a && a.index < e; a = re.exec(s)) {
+    let j = a.index + a[0].length;
+    if (a[0][0] === "%") continue;
+    if (a[0] === "\\addlegendentry") { const n = closeBrace(s, j, e); if (n > 0 && series.length) series[series.length - 1].name = s.slice(j + 1, n - 1); continue; }
+    const at = j;
+    let po: Span | null = null;
+    if (s[j] === "[") { const n = closeBrace(s, j, e, "[", "]"); if (n < 0) return null; po = { from: j + 1, to: n - 1 }; j = n; }
+    const list = options(s, po), rest = s.slice(j, e);
+    const lead = /^\s*(coordinates\s*)?(?=\{)/.exec(rest);
+    if (!lead) return null;
+    const b = closeBrace(s, j + lead[0].length, e);
+    if (b < 0) return null;
+    const body = s.slice(j + lead[0].length + 1, b - 1);
+    let points: [number, number][];
+    if (lead[1]) points = [...body.matchAll(/\(\s*([-\d.e]+)\s*,\s*([-\d.e]+)\s*\)/g)].map((p) => [Number(p[1]), Number(p[2])]);
+    else {
+      const f = formula(body), dom = /^(-?[\d.]+):(-?[\d.]+)$/.exec(list.find((x) => x.key === "domain")?.value ?? get("domain") ?? "-5:5");
+      if (!f || !dom) return null;
+      const lo = Number(dom[1]), hi = Number(dom[2]);
+      points = Array.from({ length: 81 }, (_, k) => lo + ((hi - lo) * k) / 80).map((x) => [x, f(x)]);
+    }
+    points = points.filter((p) => p.every(Number.isFinite));
+    if (!points.length) return null;
+    series.push({ points, dashed: list.some((x) => /dash|dotted/.test(x.key)), hidden: list.some((x) => x.key === "draw" && x.value === "none"), name: "", opts: po, at });
+    re.lastIndex = b;
+  }
+  if (!series.length) return null;
+  const xs = series.flatMap((q) => q.points.map((p) => p[0]));
+  const dataMin = Math.min(...xs), dataMax = Math.max(...xs), xmin = num("xmin") ?? dataMin, xmax = num("xmax") ?? dataMax;
+  const ys = series.filter((q) => !q.hidden).flatMap((q) => q.points.filter((p) => p[0] >= xmin - 1e-9 && p[0] <= xmax + 1e-9).map((p) => p[1]));
+  let ymin = num("ymin") ?? Math.min(...ys, Infinity), ymax = num("ymax") ?? Math.max(...ys, -Infinity);
+  if (!Number.isFinite(ymin) || !Number.isFinite(ymax)) { ymin = 0; ymax = 1; }
+  if (ymax <= ymin) ymax = ymin + 1;
+  const g = get("grid") ?? (o.some((x) => x.key === "grid") ? "major" : "none");
+  return { axis: { from: m.index, to: e + 10 }, opts, xmin, xmax: xmax > xmin ? xmax : xmin + 1, ymin, ymax, dataMin, dataMax, grid: g !== "none",
+    xlabel: strip(get("xlabel") ?? ""), ylabel: strip(get("ylabel") ?? ""), series };
+}
+
+export interface Change { from: number; to: number; insert: string }
+
+/** The smallest edit that sets one option, or removes it when `value` is null. */
+export function setOption(s: string, opts: Span | null, at: number, key: string, value: string | null): Change | null {
+  if (!opts) return value === null ? null : { from: at, to: at, insert: `[${key}=${value}]` };
+  const list = options(s, opts), k = list.findIndex((x) => x.key === key);
+  if (k >= 0) {
+    const x = list[k];
+    if (value !== null) return x.vFrom === x.vTo && !s.slice(x.from, x.to).includes("=") ? { from: x.to, to: x.to, insert: `=${value}` } : { from: x.vFrom, to: x.vTo, insert: value };
+    return k + 1 < list.length ? { from: x.from, to: list[k + 1].from, insert: "" } : { from: k ? list[k - 1].to : x.from, to: x.to, insert: "" };
+  }
+  if (value === null) return null;
+  if (!list.length) return { from: opts.from, to: opts.from, insert: `${key}=${value}` };
+  return { from: list[0].from, to: list[0].from, insert: `${key}=${value}, ` };
+}
+
+export function ticks(lo: number, hi: number, want = 5): number[] {
+  const raw = (hi - lo) / want, mag = 10 ** Math.floor(Math.log10(raw)), r = raw / mag;
+  const degree = hi - lo >= 60 && hi - lo <= 360 ? [15, 30, 45, 60].find((t) => t >= raw * 0.8) : undefined;
+  const step = degree ?? (r <= 1 ? 1 : r <= 2 ? 2 : r <= 2.5 ? 2.5 : r <= 5 ? 5 : 10) * mag;
+  const out: number[] = [];
+  for (let k = Math.ceil(lo / step - 1e-9); k * step <= hi + step * 1e-9; k++) out.push(Number((k * step).toPrecision(12)));
+  return out;
+}

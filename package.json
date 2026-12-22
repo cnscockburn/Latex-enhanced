@@ -1,0 +1,27 @@
+{
+  "name": "latex-enhanced",
+  "private": true,
+  "version": "0.0.1",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@codemirror/commands": "^6.11.2",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "6.44.3",
+    "@fontsource/jetbrains-mono": "^5.3.1",
+    "@fontsource/stix-two-math": "^5.3.1",
+    "@fontsource/stix-two-text": "^5.3.1",
+    "pdfjs-dist": "^6.5.438",
+    "temml": "^0.14.1"
+  },
+  "devDependencies": {
+    "typescript": "^7.1.2",
+    "vite": "^8.4.5",
+    "vitest": "^5.1.2"
+  }
+}

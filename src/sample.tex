@@ -1,0 +1,113 @@
+\documentclass{article}
+\usepackage{amsmath, booktabs, natbib, pgfplots}
+\newcommand{\amp}{\theta_0}
+
+\title{The Pendulum Beyond Small Angles}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Every introductory course teaches that a pendulum's period does not depend on how far it swings.
+That is only nearly true. We derive the exact period and show how quickly the familiar approximation fails.
+\end{abstract}
+
+\section{Introduction}\label{sec:introduction}
+
+For a pendulum of length $\ell$ released from rest at an angle $\amp$, the textbook period is
+$T_0 = 2\pi\sqrt{\ell/g}$. The result rests on replacing $\sin\theta$ with $\theta$, which is excellent
+for a clock and poor for a playground swing. Huygens met the same difficulty in the seventeenth century,
+and curved the cheeks of his pendulum clock to remove it \citep{huygens1673}.
+
+\section{The exact period}\label{sec:exact}
+
+The derivation takes two steps:
+\begin{enumerate}
+  \item energy gives the \emph{speed} of the swing;
+  \item integrating that speed gives the \emph{time}.
+\end{enumerate}
+
+\subsection{From energy to angular speed}
+
+The pendulum trades height for speed. Released from rest at $\amp$, it moves through any smaller angle
+$\theta$ at a rate fixed by energy alone \citep{landau1976}:
+
+\begin{equation}\label{eq:speed}
+  \left(\frac{\mathrm{d}\theta}{\mathrm{d}t}\right)^2
+    = \frac{2g}{\ell} (\cos\theta - \cos\amp)
+\end{equation}
+
+\subsection{The period as an integral}
+
+Integrating equation~\eqref{eq:speed} over a quarter of a cycle gives the period exactly:
+
+\begin{equation}\label{eq:exact}
+  T = 4\sqrt{\frac{\ell}{g}}\,K(k), \quad
+  K(k) = \int_0^{\pi/2}
+    \frac{\mathrm{d}\varphi}{\sqrt{1 - k^2\sin^2\varphi}}
+\end{equation}
+
+where $K$ is the complete elliptic integral of the first kind and $k = \sin(\amp/2)$.
+
+\subsubsection{Small amplitudes}
+
+Expanding $K$ for small amplitudes recovers $T_0$ and its corrections, with $\amp$ in radians:
+
+\begin{equation}\label{eq:series}
+  T = T_0 \left( 1 + \frac{1}{16}\amp^2 + \frac{11}{3072}\amp^4 + \cdots \right)
+\end{equation}
+
+\paragraph{Range of validity.} At 30° the first correction agrees with the exact period to within 0.03\%.
+The agreement does not last.
+
+\section{How quickly it fails}
+
+At an amplitude of 90° the period is 18\% longer than $T_0$, as Table~\ref{tab:period} shows. The first
+correction accounts for about 15\%, and falls further behind as the swing grows (Figure~\ref{fig:period}).
+
+\begin{table}
+  \caption{Period relative to $T_0$}\label{tab:period}
+  \begin{tabular}{lrr}
+    \toprule
+    Amplitude & Exact & First correction \\
+    \midrule
+    30°  & 1.0174 & 1.0171 \\
+    60°  & 1.0732 & 1.0685 \\
+    90°  & 1.1803 & 1.1542 \\
+    120° & 1.3729 & 1.2742 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{figure}
+  \begin{tikzpicture}
+    \begin{axis}[
+        xmin=0, xmax=150, ymin=1,
+        grid=major,
+        xlabel={Amplitude in degrees}]
+      \addplot coordinates {
+        (0, 1.0000) (5, 1.0005) (10, 1.0019) (15, 1.0043) (20, 1.0077)
+        (25, 1.0120) (30, 1.0174) (35, 1.0238) (40, 1.0313) (45, 1.0400)
+        (50, 1.0498) (55, 1.0608) (60, 1.0732) (65, 1.0869) (70, 1.1021)
+        (75, 1.1190) (80, 1.1375) (85, 1.1579) (90, 1.1803) (95, 1.2050)
+        (100, 1.2322) (105, 1.2622) (110, 1.2953) (115, 1.3320) (120, 1.3729)
+        (125, 1.4185) (130, 1.4698) (135, 1.5279) (140, 1.5944) (145, 1.6715)
+        (150, 1.7622) (155, 1.8715) (160, 2.0075) (165, 2.1854) (170, 2.4394)
+      };
+      \addlegendentry{Exact}
+      \addplot[dashed, domain=0:170] {1 + (x*pi/180)^2/16};
+      \addlegendentry{First correction}
+    \end{axis}
+  \end{tikzpicture}
+  \caption{Period relative to $T_0$, by amplitude}\label{fig:period}
+\end{figure}
+
+\begin{thebibliography}{9}
+\bibitem[Huygens(1673)]{huygens1673}
+C. Huygens. \emph{Horologium Oscillatorium}. 1673.
+
+\bibitem[Landau and Lifshitz(1976)]{landau1976}
+L. D. Landau and E. M. Lifshitz. \emph{Mechanics}, 3rd edition. 1976.
+\end{thebibliography}
+
+\end{document}
