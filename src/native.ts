@@ -1,7 +1,9 @@
 /** The Windows app's own files and git. In a browser none of this is used. */
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { listen } from "@tauri-apps/api/event";
 import type { Place } from "./file";
+import type { Made, Press } from "./pages";
 import type { Changed, Git, Status, Version } from "./git";
 
 export const inApp = isTauri();
@@ -16,11 +18,20 @@ const versions = (dir: string): Git => ({
   commit: (paths, message) => ask("git_commit", { dir, paths, message }), init: () => ask("git_init", { dir }), identity: (name, email) => ask("git_identity", { dir, name, email }), setRemote: (url) => ask("git_remote", { dir, url }),
   fetch: () => ask("git_fetch", { dir }), merge: () => ask<string[]>("git_merge", { dir }), push: () => ask("git_push", { dir }),
 });
+let heard: (t: string) => void = () => {};
+if (inApp) void listen<string>("press", (e) => heard(e.payload));
+const latex = (dir: string): Press => ({
+  make: (root, engine, get) => ask<Made>("tex_make", { dir, root, engine, get }), stop: () => void ask("tex_stop").catch(() => {}),
+  read: async (root, what) => bytes(await ask<ArrayBuffer>("tex_read", { dir, root, what })), save: (root, name) => ask<string | null>("tex_save", { dir, root, name }), on: (f) => { heard = f; },
+});
+export const saveZip = (name: string, b: Uint8Array<ArrayBuffer>) => invoke<string | null>("save_zip", b, { headers: { "x-name": encodeURIComponent(name) } }).catch((e) => { throw new Error(String(e)); });
+/** Opens something just saved, or shows it in its folder. */
+export const openSaved = (path: string, show = false) => ask<void>("open_saved", { path, show });
 export function onDisk(dir: string): Place {
   /** When each file was last read or written here, and what was in it. */
   const seen = new Map<string, { t: number | null; b: Uint8Array }>(), get = async (path: string) => bytes(await ask<ArrayBuffer>("read", { dir, path })), stamp = (path: string) => ask<number | null>("stamp", { dir, path }), list = (...kinds: string[]) => ask<string[]>("list", { dir, kinds });
   return {
-    name: dir.split(/[\\/]/).filter(Boolean).pop() ?? dir, path: dir, git: versions(dir), stamp,
+    name: dir.split(/[\\/]/).filter(Boolean).pop() ?? dir, path: dir, git: versions(dir), press: latex(dir), stamp,
     // Noted before reading, so a change made meanwhile is noticed.
     async read(path) { const t = await stamp(path), b = await get(path); if (b) seen.set(path, { t, b }); return b; },
     async write(path, b) { seen.set(path, { t: await send<number | null>("write", dir, path, b), b }); },

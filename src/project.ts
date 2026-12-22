@@ -88,3 +88,46 @@ export function takeApart(root: string, doc: string): Map<string, string> {
   out.set(root, stack[0].text);
   return out;
 }
+
+/** Each stretch of the joined text, and which file it belongs to. */
+function* stretches(root: string, doc: string): Generator<{ path: string; at: number; from: number; to: number }> {
+  const stack = [{ path: root, at: 0 }], cut = function* (from: number, to: number) { const f = stack[stack.length - 1]; if (to > from) { yield { path: f.path, at: f.at, from, to }; f.at += to - from; } };
+  let p = 0;
+  for (const m of doc.matchAll(/[\ue000\ue002]([^\n]*)\n|[\ue001\ue003]/g)) {
+    if (m.index < p) continue;
+    yield* cut(p, m.index);
+    p = m.index + m[0].length;
+    if (m[1] !== undefined) stack.push({ path: m[1], at: 0 }); else if (stack.length > 1) stack.pop();
+  }
+  yield* cut(p, doc.length);
+}
+/** Which file a place in the joined text is in, its line there (from 1), and how far along that line. */
+export function whereIs(root: string, doc: string, pos: number): { path: string; line: number; along: number } | null {
+  let hit: { path: string; at: number } | null = null;
+  for (const s of stretches(root, doc)) if (s.from <= pos && pos <= s.to) hit = { path: s.path, at: s.at + pos - s.from };
+  const text = hit && takeApart(root, doc).get(hit.path);
+  if (!hit || text === undefined || text === null) return null;
+  const from = text.lastIndexOf("\n", hit.at - 1) + 1, end = text.indexOf("\n", from), n = (end < 0 ? text.length : end) - from;
+  return { path: hit.path, line: text.slice(0, from).split("\n").length, along: n ? Math.min(1, (hit.at - from) / n) : 0 };
+}
+/** The place in the joined text where a line of a file begins. */
+export function startOf(root: string, doc: string, path: string, line: number): number | null {
+  const text = takeApart(root, doc).get(path);
+  if (text === undefined) return null;
+  let at = 0;
+  for (let n = 1; n < line; n++) { const i = text.indexOf("\n", at); if (i < 0) break; at = i + 1; }
+  let near: number | null = null;
+  for (const s of stretches(root, doc)) if (s.path === path) { if (s.at <= at && at < s.at + (s.to - s.from)) return s.from + at - s.at; near = s.to; }
+  return near;
+}
+/** The same line after edits: `line` in `was` is this one in `now`. */
+export function carry(was: string, now: string, line: number): number {
+  if (was === now) return line;
+  const a = was.split("\n"), b = now.split("\n");
+  let top = 0;
+  while (top < a.length && top < b.length && a[top] === b[top]) top++;
+  if (line <= top) return line;
+  let end = 0;
+  while (end < a.length - top && end < b.length - top && a[a.length - 1 - end] === b[b.length - 1 - end]) end++;
+  return line > a.length - end ? line + b.length - a.length : Math.min(line, Math.max(1, b.length - end));
+}

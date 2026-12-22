@@ -53,7 +53,7 @@ const ghost = ViewPlugin.fromClass(class {
 let adder: Adder | null = null, bare = false;
 const key = (k: string) => ({ key: k, run: () => adder?.key(k) ?? false });
 export const adding = [
-  Prec.highest(keymap.of(["ArrowDown", "ArrowUp", "Enter", "Tab", "Escape"].map(key))), ghost,
+  Prec.highest(keymap.of(["ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight", "Enter", "Tab", "Escape"].map(key))), ghost,
   EditorView.updateListener.of((u) => adder?.update(u)),
   EditorView.domEventHandlers({
     drop(e, view) { const f = [...(e.dataTransfer?.files ?? [])].filter((x) => /^image\/|pdf$/.test(x.type)); if (!f.length || !adder) return false; e.preventDefault(); const at = view.posAtCoords({ x: e.clientX, y: e.clientY }); if (at !== null) view.dispatch({ selection: { anchor: at } }); adder.keep(f); return true; },
@@ -104,10 +104,10 @@ export class Adder {
   private place() {
     const r = this.anchor();
     if (!r) return;
-    const w = this.box.offsetWidth, below = innerHeight - r.bottom - 20, above = r.top - 20, up = below < 330 && above > below;
+    const w = this.box.offsetWidth, below = innerHeight - r.bottom - 20, above = r.top - 20, up = below < (this.box.querySelector(".cols") ? 440 : 330) && above > below;
     this.box.style.left = `${Math.max(12, Math.min(r.left - 14, document.documentElement.clientWidth - w - 12))}px`;
     this.box.style.top = up ? "auto" : `${r.bottom + 8}px`; this.box.style.bottom = up ? `${innerHeight - r.top + 8}px` : "auto";
-    this.box.style.setProperty("--room", `${Math.max(180, Math.min(520, up ? above : below))}px`);
+    this.box.style.setProperty("--room", `${Math.max(180, Math.min(this.slash ? 600 : 520, up ? above : below))}px`);
   }
   close(back: boolean) {
     if (this.box.hidden) return;
@@ -127,16 +127,18 @@ export class Adder {
       const ok = typed.trim() === "/" ? canAdd(u.state, s.head - 1) : null;
       if (!ok) return;
       this.slash = { from: s.head - 1, inline: ok.inline }; quiet = true;
-      this.menu = new Chooser({ label: "Add to the paper", driven: true, items: () => this.matches() });
+      this.menu = new Chooser({ label: "Add to the paper", driven: true, items: () => this.matches(), grid: () => !this.query(), marked: () => this.hint() });
       const at = this.slash;
-      queueMicrotask(() => { if (this.slash === at && this.menu) this.show("Add to the paper", this.menu.dom, () => { const c = this.view.coordsAtPos(at.from); return c ? new DOMRect(c.left, c.top, 0, c.bottom - c.top) : null; }); });
+      queueMicrotask(() => { if (this.slash === at && this.menu) this.show("Add to the paper", this.menu.dom, () => { const c = this.view.coordsAtPos(at.from); return c ? new DOMRect(c.left, c.top, 0, c.bottom - c.top) : null; }, true); this.hint(); });
       return;
     }
     if (u.docChanged) this.slash.from = u.changes.mapPos(this.slash.from, 1);
     const q = this.query();
     if (q === null || (u.focusChanged && !u.view.hasFocus)) { this.close(false); return; }
-    if (u.docChanged && this.menu) { this.menu.fill(q); if (!this.menu.count && /\s/.test(q)) this.close(false); else this.tell(); }
+    if (u.docChanged && this.menu) { this.menu.fill(q); if (!this.menu.count && /\s/.test(q)) this.close(false); else { this.box.classList.toggle("wide", !q); this.place(); this.tell(); } }
   }
+  /** Says what else the marked choice takes, under the list. */
+  private hint() { const c = this.menu?.current; this.menu?.say((c && this.things().find((t) => t.name === c.name)?.hint) || "Type to search, or choose with the arrow keys"); }
   /** What has been typed after the /, or null once it is no longer a request. */
   private query(): string | null {
     const st = this.view.state, s = st.selection.main, a = this.slash!.from;
@@ -148,6 +150,7 @@ export class Adder {
   key(k: string): boolean {
     if (!this.slash || !this.menu || this.box.hidden) return false;
     if (k === "Escape") { this.close(true); return true; }
+    if (/Left|Right/.test(k) && this.query()) return false;
     const done = this.menu.key(k === "Tab" ? "Enter" : k);
     if (this.menu && /Arrow/.test(k)) this.tell();
     return done;
@@ -156,7 +159,7 @@ export class Adder {
     const q = this.slash ? this.query() ?? "" : "", at = this.slash?.from ?? 0, mid = !!this.view.state.sliceDoc(this.view.state.doc.lineAt(at).from, at).trim();
     // In the middle of a sentence, what goes in sentences comes first.
     const list = this.things().filter((t) => !this.slash?.inline || t.inline).sort((a, b) => (mid ? Number(!!b.inline) - Number(!!a.inline) : 0));
-    const row = (t: Thing, args: string): Choice => ({ group: q ? undefined : t.group, name: t.name, cls: "thing", run: () => { this.cut(); t.run(args); }, nodes: () => [el("span", "face", t.face()), el("span", "c-text", t.name), ...(t.hint ? [el("span", "p-hint", t.hint)] : [])] });
+    const row = (t: Thing, args: string): Choice => ({ group: q ? undefined : t.group, name: t.name, cls: "thing", run: () => { this.cut(); t.run(args); }, nodes: () => [el("span", "face", t.face()), el("span", "c-text", t.name)] });
     const w = q.toLowerCase(), terms = (t: Thing) => `${t.name} ${t.also}`.toLowerCase().split(" "), rank = (t: Thing) => (t.also.split(" ").includes(w) || t.name.toLowerCase() === w ? 0 : t.name.toLowerCase().startsWith(w) ? 1 : terms(t).some((x) => x.startsWith(w)) ? 2 : 3);
     const hit = list.filter((t) => fits(q, `${t.name} ${t.also}`) && rank(t) < 3).sort((a, b) => (q ? rank(a) - rank(b) : 0));
     if (hit.length || !/\s/.test(q)) return hit.map((t) => row(t, ""));

@@ -34,6 +34,10 @@ A LaTeX editor whose main goal is to be beautiful to read and a pleasure to writ
 - `src/templates/` holds the formats a new paper can start from, as ordinary LaTeX, with pictures of the printed pages in `previews/`. `src/templates.ts` lists them and fills in the title and author, and `src/starter.ts` is the gallery. Lines between `%%example` and `%%end` are kept only when example text is asked for. After changing one, run `npm run previews`. Anything it prints must be visible in the editor, so put placeholders in a title field or the text, not in the preamble.
 - The app is the same page in a window. `src/native.ts` is the only file that talks to Rust: it gives a `Place` (`src/file.ts`) backed by the disk, with `git` on it. `inApp` says which one is running.
 - `src-tauri/src/files.rs` reads and writes only inside folders the person chose, never in `.git`. `src-tauri/src/git.rs` runs the installed git with fixed arguments. Don't add a command that takes arguments or paths straight from the page, and nothing that can lose work: no reset, checkout or forced push.
+- `src-tauri/src/tex.rs` runs the installed LaTeX with fixed options, never latexmk (its settings file can run code), and never with shell escape. Everything LaTeX makes goes in the app's cache, never the paper's folder. Packages are downloaded only when the person clicks.
+- `src/pages.ts` is the printed pages, `src/texlog.ts` turns LaTeX's log into plain sentences, `src/synctex.ts` links the page with the text, and `src/bundle.ts` packs the files for a journal. `whereIs`, `startOf` and `carry` in `src/project.ts` turn a place in the joined text into a file and line, and back.
+- `countWords` in `src/survey.ts` counts the paper by part. What the total takes in is a setting (`abstract`, `refs`).
+- `src/menu.ts` has the paper's menu, the word count, "How it looks" and the sheet for sending. Ctrl+K opens on a short list; give anything new `deep: true` unless it is a likely next step.
 - `src/versions.ts` is the Changes view, `src/diff.ts` compares texts in whole words, `src/git.ts` has the types and turns git's errors into plain sentences.
 - `src/editor.ts` holds the `model` state field: the parsed document, plus the `session` shown in the right column.
 - `src/panel.ts` is the right column, `src/render.ts` draws objects, `src/plot.ts` reads and edits simple pgfplots graphs, `src/file.ts` opens and saves, `src/palette.ts` is every menu.
@@ -42,6 +46,7 @@ A LaTeX editor whose main goal is to be beautiful to read and a pleasure to writ
 
 ## Watch out
 
+- Styles share one namespace. Search `src/style.css` for a class before using its name: `.chip` and `.p-head` once clashed.
 - `@codemirror/view` is pinned to 6.44.3. In 6.44.4, `DOMReader.isAtDocEnd` loops forever when a line before a block widget (an equation or table) is read back from the page. Before upgrading, check that it is fixed.
 - The app has a content security policy in `src-tauri/tauri.conf.json`. A new outside service has to be added to `connect-src`, or it fails only in the app.
 - STIX Two Math needs its own `@font-face` without `unicode-range`, or root signs and tall brackets vanish.

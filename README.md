@@ -24,12 +24,16 @@ Also needs [Rust](https://rustup.rs) and the Visual Studio C++ build tools.
 
 Start a new paper from ten designed formats: essays, two-column papers, IEEE, Elsevier and APA articles, reports, theses, lecture notes and letters. Press Ctrl+K and type "new", and choose from pictures of the real printed pages.
 
-The app opens the paper you had open last, saves without asking the browser's permission, starts new papers, and works with git.
+The app opens the paper you had open last, saves without asking the browser's permission, starts new papers, makes PDFs, and works with git. PDFs need LaTeX on your computer: [MiKTeX](https://miktex.org/download) or [TeX Live](https://tug.org/texlive/).
 
 ## Use it
 
 - Open a paper with Ctrl+Shift+O and choose its folder. Files pulled in with `\input` or `\include`, the `.bib` files and the figures all come with it, and the paper reads as one document. Use Chrome or Edge to save back to the same files.
 - Ctrl+S saves only the files you changed. If one was changed elsewhere in the meantime, you are asked first.
+- Ctrl+Enter (in the Windows app) shows the printed pages beside your text, and each save brings them up to date. Click a line of print to go to it in the text; as you move through the text, the page follows. "Full size" is for reading. Files LaTeX makes along the way stay out of your paper's folder.
+- Anything LaTeX trips over is under "things to look at", in plain words, with each missing label or reference listed once beside every place that asks for it. Click a place to go to it. The list opens by itself only for new mistakes. If a package is missing, you can install it from there with MiKTeX; nothing is downloaded until you click.
+- "Save the PDF" asks where to put it. "Send" packs what a journal or arXiv asks for into one `.zip`: the LaTeX files, the pictures and styles they use, and the finished reference list, without your notes to yourself.
+- The top line counts the words in this section and in the whole paper. Click it for the parts, and to choose whether the abstract and the references count towards the total.
 - Type `/` at the start of a line or after a space to add something: a section, list, equation, table, picture, graph, citation, cross-reference, footnote, link, theorem and more. Keep typing to narrow the list, then press Enter. `/table 4x3`, `/cite bainbridge` and `/ref fig 3` go straight there.
 - Each kind of element has its own input beside the text: a grid for tables, points (typed or pasted) or a formula for graphs, a symbol palette for equations, thumbnails for pictures. Click an element already in the paper to get the same input, and press Esc to go back. "Show as code" gives you the LaTeX.
 - If something you add needs a package, a theorem definition or a label, that is added too, and new packages and definitions are named in the top line. Undo takes it all back.
@@ -39,22 +43,22 @@ The app opens the paper you had open last, saves without asking the browser's pe
 - `@` searches references, figures, tables, sections and equations in one list. Esc leaves a plain `@`.
 - `%%` writes a note to yourself, and `/aim` says what a section is for; the aim also shows in the outline. Both are LaTeX comments (`% NOTE:`, `% TODO:`, `% AIM:`), so they are never printed. Ctrl+K lists them.
 - Rest the pointer on a citation, cross-reference or footnote to see what it points at.
-- The line you are writing stays at a steady height once it is past the middle of the window. Ctrl+K has settings for that, for focusing on one paragraph, and for the word count.
+- The line you are writing stays at a steady height once it is past the middle of the window. "How it looks", under the file name, has settings for that, for the theme, text size and contrast, for focusing on one paragraph, and for the word count.
 - Drop or paste a picture and say what it shows. The file name follows from your words unless you type one, and the file goes in the paper's folder, beside the others. Several at once make one figure, side by side. A file is never replaced.
-- "Pictures" in Ctrl+K shows every picture in the folder: missing, in the paper, or not used. Rename one and every mention changes with it; the old file is removed when you save, unless another `.tex` file still uses it. You can also swap one for another. If a script makes a figure again, the new one appears within a few seconds.
+- "Pictures", under the file name, shows every picture in the folder: missing, in the paper, or not used. Rename one and every mention changes with it; the old file is removed when you save, unless another `.tex` file still uses it. You can also swap one for another. If a script makes a figure again, the new one appears within a few seconds.
 - "Add reference", above the reference list, takes DOIs, links, arXiv numbers, BibTeX or a title, several at a time, and shows each one before it goes in. Works you already have are pointed out. Paste any of these but a title into a sentence to add and cite it in one go, or press Esc to leave what you pasted. Only the number or title is sent, to Crossref or DataCite, and only when you press Enter.
 - Click a citation, or an entry in the reference list, to edit the reference as ordinary fields. Only the words you change are changed in the `.bib` file. "Show as code" gives you the entry itself. "Add or remove works" changes what is cited.
 - "Check with Crossref" compares a reference with Crossref's record for its DOI, or looks for a missing DOI. "Check DOIs with Crossref" above the reference list does them all. When adding a citation you can also look up a new work there, and it is added to your `.bib` file. Nothing is sent until you ask, and then only the DOI, the title, first author and year of the cited work, or the words you typed to look up.
 - The outline follows what you are reading; click a section to go there. In a narrow window it is the section name in the top line.
-- Click the file name to see the paper as a map: every part to scale, with a line for each cross-reference between parts. Colour shows what kind of thing is pointed at, thickness how often. Point at a part to see what it leans on and what leans on it. With nothing selected, the side lists what to check: references to labels that don't exist, figures and tables that are never mentioned or mentioned out of order, and citations missing from the reference list.
+- Click the file name for everything about the paper: its printed pages, its parts, pictures and changes, and your other papers. "Parts" shows the paper as a map: every part to scale, with a line for each cross-reference between parts. Colour shows what kind of thing is pointed at, thickness how often. Point at a part to see what it leans on and what leans on it. With nothing selected, the side lists what to check: references to labels that don't exist, figures and tables that are never mentioned or mentioned out of order, and citations missing from the reference list.
 - Arrange the paper on the map. Drag a part by its handle (or Alt with an arrow key) to move it, drag in a new section or an unused file from the bar at the bottom, or drop a `.tex` file from your desktop. A section of the main file can be given its own file, and a file can be taken out of the paper without deleting it. New files are written when you save. Ctrl+Z undoes each step.
 - `/ref` and clicking a cross-reference open a small map of the paper with a line from where you are to what you're pointing at.
 - Tables: pick a size or paste a table from a spreadsheet, Word, a web page, Markdown, CSV or LaTeX, into the picker, a cell or straight into the text (Ctrl+Shift+V pastes only the words). Drag the handles to move rows and columns, click an edge to add one, and drag over cells to copy or clear them together.
 - "Changes" (Ctrl+Shift+G, in the Windows app) shows what you have changed since the last commit, as edited prose. Say what you did and commit it; the paper's own files are ticked, and other files in the folder are left for you to choose. Click an earlier version to see what it changed, or bring the paper back to it as an edit you can undo.
 - Pull and Push share the paper, using the git already on your computer and its sign-in. If you and someone else changed the same lines, nothing is brought in and your work stays as it was: join the two in a git program for now. The app never forces a push, and never throws changes away.
-- Ctrl+K finds every command and section.
+- Ctrl+K opens on what you are likely to want next. Type to find any command, section, file or setting.
 - Ctrl+O opens a single file, Ctrl+B is bold, Ctrl+I is italic.
 
 ## Not there yet
 
-PDF output, find in document, and settling clashes between two people's changes. LaTeX the editor does not know is shown as code.
+Find in document, and settling clashes between two people's changes. LaTeX the editor does not know is shown as code.

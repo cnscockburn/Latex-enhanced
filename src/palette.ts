@@ -61,13 +61,15 @@ export class Palette {
   }
   private fill() {
     const words = this.input.value.toLowerCase().split(/\s+/).filter(Boolean);
-    this.shown = this.items.filter((i) => (words.length ? words.every((w) => `${i.num ?? ""} ${i.name}`.toLowerCase().includes(w)) : !i.deep));
+    // The closest match first: the whole phrase, then the start of the name, then the start of any word in it.
+    const all = words.join(" "), score = (i: Item) => { const t = `${i.num ?? ""} ${i.name}`.toLowerCase().trim(), n = i.name.toLowerCase(), parts = t.split(/[^\p{L}\p{N}.]+/u); return n === all ? 0 : n.startsWith(all) ? 1 : words.every((w) => parts.some((p) => p.startsWith(w))) ? 2 : 3; };
+    this.shown = words.length ? this.items.filter((i) => words.every((w) => `${i.num ?? ""} ${i.name}`.toLowerCase().includes(w))).map((i) => ({ i, s: score(i) })).sort((a, b) => a.s - b.s).map((x) => x.i) : this.items.filter((i) => !i.deep);
     this.list.replaceChildren();
     let group: string | undefined;
     this.shown.forEach((it, k) => {
-      if (it.group && it.group !== group) { const h = el("li", "p-group", it.group); h.setAttribute("role", "presentation"); this.list.append(h); }
+      if (!words.length && it.group && it.group !== group) { const h = el("li", "p-group", it.group); h.setAttribute("role", "presentation"); this.list.append(h); }
       group = it.group;
-      const li = el("li", it.level ? `p-sec lv${it.level}` : "", ...(it.num !== undefined ? [el("span", "n", it.num)] : []), el("span", "p-name", it.title?.() ?? it.name), ...(it.hint ? [el("span", "p-hint", it.hint)] : []));
+      const li = el("li", it.level ? `p-sec lv${it.level}` : "", ...(it.num !== undefined ? [el("span", "n", it.num)] : []), el("span", "p-name", it.title?.() ?? it.name), ...(it.hint || (words.length && it.group) ? [el("span", "p-hint", it.hint ?? it.group!)] : []));
       li.id = `pal-${k}`; li.setAttribute("role", "option");
       if (it.current) li.setAttribute("aria-current", "true");
       li.onclick = () => this.go(it);

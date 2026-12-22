@@ -21,6 +21,18 @@ export interface Issue { text: string; at: number; sheet: number }
 export interface Atlas { sheets: Sheet[]; things: Thing[]; threads: Thread[]; cites: { at: number; sheet: number }[]; issues: Issue[] }
 
 export const wordCount = (s: string) => (s.replace(/(?<!\\)%.*/g, "").replace(/\\\$/g, "").replace(/\$[^$]*\$/g, " x ").replace(/\\(begin|end|label|ref|eqref|cref|Cref|autoref|cite\w*|input|include|includegraphics|vspace|hspace)\*?\s*(\[[^\]]*\])?\s*\{[^}]*\}/g, " ").replace(/\\[a-zA-Z]+\*?|[{}\ue000-\ue003]/g, " ").match(/[\p{L}\p{N}][\p{L}\p{N}'’.-]*/gu) ?? []).length;
+export interface Words { /** Without the abstract or references. */ body: number; abstract: number; refs: number; /** In one section and those inside it. */ section: number }
+/** How many words the paper has, by part. `printed` is the reference list, when it comes from a .bib file. */
+export function countWords(text: string, d: Doc, region: number, printed: string): Words {
+  const part = text.slice(d.bodyFrom, d.bodyTo), spans: { from: number; to: number; refs: boolean }[] = [];
+  const add = (re: RegExp, refs: boolean) => { const m = re.exec(part); if (m) spans.push({ from: d.bodyFrom + m.index, to: d.bodyFrom + m.index + m[0].length, refs }); };
+  add(/(?<![%\\].*)\\begin\{abstract\}[^]*?\\end\{abstract\}/, false);
+  if (!spans.length) add(/^[ \t]*\\abstract\s*\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*\}/m, false);
+  add(/^[ \t]*\\begin\{thebibliography\}[^]*?\\end\{thebibliography\}/m, true);
+  const of = (from: number, to: number) => wordCount(text.slice(from, to)), inside = (from: number, to: number, refs: boolean) => spans.filter((s) => s.refs === refs && s.from >= from && s.to <= to).reduce((n, s) => n + of(s.from, s.to), 0);
+  const all = of(d.bodyFrom, d.bodyTo), abstract = inside(d.bodyFrom, d.bodyTo, false), own = inside(d.bodyFrom, d.bodyTo, true), r = d.regions[region], next = d.regions.find((x) => x.from > r.from && x.level <= r.level), end = next?.from ?? d.bodyTo;
+  return { body: all - abstract - own, abstract, refs: own || wordCount(printed), section: r.level ? of(r.from, end) - inside(r.from, end, true) : 0 };
+}
 /** Where the sections stop and the end matter starts. */
 const STOP = /^[ \t]*\\(bibliography|printbibliography|bibliographystyle|appendix|backmatter|begin\{thebibliography\}|end\{document\})/m;
 const lineStart = (t: string, i: number) => t.lastIndexOf("\n", i - 1) + 1, lineEnd = (t: string, i: number) => { const e = t.indexOf("\n", i); return e < 0 ? t.length : e; };

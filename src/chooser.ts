@@ -2,7 +2,7 @@
 import { el } from "./render";
 
 export interface Choice { group?: string; nodes: () => Node[]; name: string; cls?: string; on?: boolean; run: () => void; /** Picks it alongside others instead of finishing. */ add?: () => void; /** What Enter does, if not the same as a click. */ enter?: () => void }
-export interface Asks { label: string; items: (q: string) => Choice[]; foot?: string; tiles?: boolean; /** No search box: something else drives the list. */ driven?: boolean; cls?: string; /** Which to start on when nothing has been typed or picked. */ first?: () => number; /** Called with the rows each time they change. */ filled?: (list: HTMLElement, rows: HTMLElement[]) => void; marked?: (k: number) => void }
+export interface Asks { label: string; items: (q: string) => Choice[]; foot?: string; tiles?: boolean; /** Laid out in columns under each heading. */ grid?: () => boolean; /** No search box: something else drives the list. */ driven?: boolean; cls?: string; /** Which to start on when nothing has been typed or picked. */ first?: () => number; /** Called with the rows each time they change. */ filled?: (list: HTMLElement, rows: HTMLElement[]) => void; marked?: (k: number) => void }
 let n = 0;
 export class Chooser {
   readonly dom = el("div", "chooser");
@@ -29,6 +29,7 @@ export class Chooser {
   get count() { return this.shown.length; }
   get current(): Choice | undefined { return this.shown[this.at]; }
   key(k: string): boolean {
+    if (this.o.grid?.() && /^Arrow/.test(k)) return this.step(k);
     const m = this.shown.length, across = this.o.tiles ? Math.max(1, getComputedStyle(this.list).gridTemplateColumns.split(" ").length) : 1;
     const by = k === "ArrowDown" ? across : k === "ArrowUp" ? -across : this.o.tiles && !this.input.value && k === "ArrowRight" ? 1 : this.o.tiles && !this.input.value && k === "ArrowLeft" ? -1 : 0;
     if (by) { if (m) this.mark(across > 1 ? Math.max(0, Math.min(m - 1, this.at + by)) : (this.at + by + m) % m); return true; }
@@ -36,8 +37,20 @@ export class Chooser {
     if (k === "Tab" && this.current?.add) { this.current.add(); return true; }
     return false;
   }
+  /** Moves by what is where on screen, as headings break the columns. */
+  private step(k: string): boolean {
+    const m = this.shown.length;
+    if (!m) return true;
+    if (k === "ArrowLeft" || k === "ArrowRight") { this.mark((this.at + (k === "ArrowRight" ? 1 : m - 1)) % m); return true; }
+    const at = [...this.list.querySelectorAll<HTMLElement>(".c-row")].map((r) => r.getBoundingClientRect()), me = at[this.at], down = k === "ArrowDown";
+    let best = -1, near = Infinity;
+    at.forEach((r, i) => { const dy = down ? r.top - me.top : me.top - r.top, far = dy * 1000 + Math.abs(r.left - me.left); if (dy > 4 && far < near) { near = far; best = i; } });
+    this.mark(best >= 0 ? best : down ? 0 : m - 1);
+    return true;
+  }
   fill(q = this.input.value, keep = false) {
     this.shown = this.o.items(q.trim());
+    this.list.classList.toggle("cols", !!this.o.grid?.() && !!this.shown.length);
     this.list.replaceChildren();
     let group: string | undefined;
     this.shown.forEach((c, k) => {

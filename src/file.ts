@@ -1,5 +1,6 @@
 /** Opening and saving, keeping everything the editor did not change exactly as it was. */
 import type { Git } from "./git";
+import type { Press } from "./pages";
 import { chooseFile, chooseFolder, inApp, makeFolder, recentPapers, rememberPaper, saveAs } from "./native";
 
 export interface Format { bom: boolean; crlf: boolean }
@@ -51,6 +52,8 @@ export interface Place {
   /** Where it is on disk, in the Windows app. */
   path?: string;
   git?: Git;
+  /** Makes printed pages, in the Windows app. */
+  press?: Press;
 }
 const PICTURE = /\.(pdf|png|jpe?g)$/i, SKIP = /^(\.|node_modules$|build$|dist$|out$|_minted)/i;
 export function inFolder(dir: DirHandle): Place {

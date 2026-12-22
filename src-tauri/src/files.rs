@@ -20,7 +20,7 @@ pub struct Known { folders: Mutex<HashSet<String>>, recent: Mutex<Vec<Recent>> }
 pub struct Chosen { dir: String, root: String }
 
 fn plain(p: &Path) -> String { p.to_string_lossy().trim_start_matches(r"\\?\").to_string() }
-fn told(e: std::io::Error) -> String {
+pub fn told(e: std::io::Error) -> String {
     match e.kind() {
         ErrorKind::PermissionDenied => "Windows won’t allow it. The file may be read-only or open in another program".into(),
         ErrorKind::StorageFull => "the disk is full".into(),
@@ -46,7 +46,7 @@ pub fn folder(app: &AppHandle, dir: &str) -> Res<PathBuf> {
     if d.is_dir() { Ok(d) } else { Err(format!("{dir} is no longer there")) }
 }
 /// Where a path inside a folder is on disk. Nothing outside the folder, and nothing of git's own.
-fn inside(root: &Path, path: &str) -> Res<PathBuf> {
+pub fn inside(root: &Path, path: &str) -> Res<PathBuf> {
     let no = || format!("{path} is outside the paper’s folder");
     let rel = Path::new(path);
     if path.is_empty() || path.contains([':', '\0']) || !rel.components().all(|c| matches!(c, Component::Normal(_))) { return Err(no()); }
@@ -64,7 +64,7 @@ fn inside(root: &Path, path: &str) -> Res<PathBuf> {
 }
 fn when(p: &Path) -> Option<u64> { fs::metadata(p).ok().filter(|m| m.is_file())?.modified().ok()?.duration_since(UNIX_EPOCH).ok().map(|d| d.as_millis() as u64) }
 /// Writes beside the file and then swaps it in, so a crash never leaves half a paper.
-fn put(to: &Path, bytes: &[u8]) -> Res<()> {
+pub fn put(to: &Path, bytes: &[u8]) -> Res<()> {
     let mut name = to.file_name().unwrap_or_default().to_owned();
     name.push(format!(".{}.tmp", std::process::id()));
     let temp = to.with_file_name(name);
@@ -146,7 +146,7 @@ fn sent<'a>(app: &AppHandle, r: &'a Request<'_>) -> Res<(PathBuf, String, &'a [u
     let InvokeBody::Raw(b) = r.body() else { return Err("Nothing to write".into()) };
     Ok((inside(&folder(app, &dir)?, &path)?, path, b))
 }
-fn unescape(s: &str) -> String {
+pub fn unescape(s: &str) -> String {
     let b = s.as_bytes();
     let (mut out, mut i) = (Vec::with_capacity(b.len()), 0);
     while i < b.len() {
@@ -181,8 +181,7 @@ pub fn remove(app: AppHandle, dir: String, path: String) -> Res<()> { fs::remove
 pub fn stamp(app: AppHandle, dir: String, path: String) -> Res<Option<u64>> { Ok(when(&inside(&folder(&app, &dir)?, &path)?)) }
 
 /// Every file in the folder and four levels below it, leaving out what tools make.
-#[tauri::command(async)]
-pub fn list(app: AppHandle, dir: String, kinds: Vec<String>) -> Res<Vec<String>> {
+pub fn listed(dir: &Path, kinds: &[String]) -> Vec<String> {
     fn skip(n: &str) -> bool { let n = n.to_lowercase(); n.starts_with('.') || n.starts_with("_minted") || ["node_modules", "build", "dist", "out"].contains(&n.as_str()) }
     fn walk(d: &Path, at: &str, deep: u8, kinds: &[String], out: &mut Vec<String>) {
         for e in fs::read_dir(d).into_iter().flatten().flatten() {
@@ -193,10 +192,12 @@ pub fn list(app: AppHandle, dir: String, kinds: Vec<String>) -> Res<Vec<String>>
         }
     }
     let mut out = Vec::new();
-    walk(&folder(&app, &dir)?, "", 4, &kinds, &mut out);
+    walk(dir, "", 4, kinds, &mut out);
     out.sort();
-    Ok(out)
+    out
 }
+#[tauri::command(async)]
+pub fn list(app: AppHandle, dir: String, kinds: Vec<String>) -> Res<Vec<String>> { Ok(listed(&folder(&app, &dir)?, &kinds)) }
 
 #[cfg(test)]
 mod tests {
