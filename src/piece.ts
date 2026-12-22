@@ -94,7 +94,7 @@ export interface PieceOptions {
   label: string; words?: boolean; ghost?: string; keys?: KeyBinding[]; cls?: string;
   /** Given pasted text first. True if it dealt with it. */
   paste?(t: string, html: string): boolean;
-  change?(v: EditorView): void;
+  change?(v: EditorView, typed: boolean): void;
 }
 export class Piece {
   readonly view: EditorView;
@@ -125,7 +125,7 @@ export class Piece {
           { key: "Mod-z", run: () => { this.held = false; host.undo(); this.sync(); return true; }, preventDefault: true }, { key: "Mod-y", run: () => { host.redo(); return true; }, preventDefault: true }, { key: "Mod-Shift-z", run: () => { host.redo(); return true; }, preventDefault: true },
         ])),
         keymap.of(defaultKeymap),
-        EditorView.updateListener.of((u) => { if (u.docChanged && !u.transactions.some((t) => t.annotation(synced))) this.push(u.transactions.some((t) => t.isUserEvent("delete"))); if (u.docChanged || u.selectionSet) o.change?.(u.view); }),
+        EditorView.updateListener.of((u) => { if (u.docChanged && !u.transactions.some((t) => t.annotation(synced))) this.push(u.transactions.some((t) => t.isUserEvent("delete"))); if (u.docChanged || u.selectionSet) o.change?.(u.view, u.docChanged && !u.transactions.some((t) => t.annotation(synced))); }),
       ] }),
     });
     const wrap = (v: EditorView, cmd: string) => { if (!o.words) return true; const { from, to } = v.state.selection.main; v.dispatch({ changes: [{ from, insert: `\\${cmd}{` }, { from: to, insert: "}" }], selection: EditorSelection.range(from + cmd.length + 2, to + cmd.length + 2), userEvent: "input" }); return true; };
@@ -154,6 +154,6 @@ export class Piece {
     this.view.dispatch({ changes: { from: a, to: have.length - b, insert: want.slice(a, want.length - b) }, annotations: synced.of(true) });
     return true;
   }
-  focus(all = false) { const n = this.view.state.doc.length; this.view.dispatch({ selection: { anchor: all ? 0 : n, head: n } }); this.view.contentDOM.focus({ preventScroll: true }); }
+  focus(all = false) { const s = this.view.state.doc.toString(), n = s.length - (!all && /[_^]\{\}$/.test(s) ? 1 : 0); this.view.dispatch({ selection: { anchor: all ? 0 : n, head: n } }); this.view.contentDOM.focus({ preventScroll: true }); }
   destroy() { this.view.destroy(); }
 }

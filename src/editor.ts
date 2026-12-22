@@ -23,6 +23,17 @@ export interface Session extends Span {
 export interface Model { doc: Doc; session: Session | null; dismissed: number | null; deco: DecorationSet; atomic: DecorationSet }
 
 export const fromPanel = Annotation.define<boolean>();
+/** A change worked out in full already, which the guard should leave as it is. */
+export const exact = Annotation.define<boolean>();
+/** A formula just started by typing, still holding its example. */
+export const example: { on: boolean; cancel(as: string): void } = { on: false, cancel: () => {} };
+/** Notes to yourself: comments that begin with one of these words. They are never printed. */
+const MEMO = /^%+[ \t]*(NOTE|TODO|AIM):[ \t]?/;
+const MEMOS: Record<string, string> = { NOTE: "Note", TODO: "To do", AIM: "Aim" };
+export interface Memo extends Wrap { kind: string; label: string }
+export function memos(state: EditorState, d: Doc): Memo[] {
+  return d.comments.flatMap((c) => { const m = MEMO.exec(state.sliceDoc(c.from, Math.min(c.to, c.from + 40))); return m ? [{ from: c.from, open: c.from + m[0].length, close: c.to, to: c.to, style: "plain" as const, region: regionAt(d, c.from), kind: m[1].toLowerCase(), label: MEMOS[m[1]] }] : []; });
+}
 const openKey = StateEffect.define<{ obj: Obj; key: string }>();
 const closeIt = StateEffect.define<null>();
 /** Moves the cursor without opening the column. */
@@ -96,7 +107,7 @@ function draw(lines: Text, d: Doc, session: Session | null): Pick<Model, "deco" 
     const src = text.slice(o.from, o.to), open = session && session.kind === o.kind && session.from === o.from ? session.uid : null;
     let key = `${o.kind}|${o.num ?? ""}|${o.region}|${o.block}|${src}|${outsideId}`;
     if (o.kind === "title") key += [field("title"), field("author"), field("date")].join("|");
-    if (o.kind === "refs") key += d.cited.map((k) => { const b = d.bib.get(k); return b?.entry ? text.slice(b.from, b.to) : ""; }).join("");
+    if (o.kind === "refs") key += d.cited.join() + [...d.bib.values()].map((b) => (b.entry ? text.slice(b.from, b.to) : "")).join("");
     replace(o.dFrom, o.dTo, new ObjWidget(o, src, key, open, d, field), o.block);
     covered.push({ from: o.dFrom, to: o.dTo });
     // Keeps a full stop or bracket from wrapping onto a line of its own.
@@ -121,7 +132,13 @@ function draw(lines: Text, d: Doc, session: Session | null): Pick<Model, "deco" 
   }
   for (const j of d.joins) { replace(j.from, j.to, new TextWidget(" ", "join")); covered.push(j); }
   for (const c of d.code) mark(c.from, c.to, "code");
-  for (const c of d.comments) mark(c.from, c.to, "comment");
+  for (const c of d.comments) {
+    const m = MEMO.exec(text.slice(c.from, c.to));
+    if (!m) { mark(c.from, c.to, "comment"); continue; }
+    replace(c.from, c.from + m[0].length, new TextWidget(MEMOS[m[1]], "tag"));
+    mark(c.from + m[0].length, c.to, "memo");
+    if (!text.slice(lines.lineAt(c.from).from, c.from).trim()) d.lines.push({ pos: lines.lineAt(c.from).from, cls: `memo-line memo-${m[1].toLowerCase()}` });
+  }
 
   covered.sort((a, b) => a.from - b.from);
   const extra = new Map<number, string>();
@@ -182,6 +199,34 @@ export function openObj(view: EditorView, o: Obj, key?: string) {
   view.dispatch({ selection: { anchor: o.from, head: o.to }, effects: key ? openKey.of({ obj: o, key }) : [] });
   focusPanel();
 }
+/** Opens the maths box on a formula started by typing. An empty seed starts with an example, which goes again if you leave it. */
+export function startMaths(view: EditorView, seed: string, from: number, to: number) {
+  const src = seed ? `$${seed}{}$` : "$x$";
+  view.dispatch({ changes: { from, to, insert: src }, selection: { anchor: from + src.length }, userEvent: "input.type", scrollIntoView: true, ...(from < to ? { annotations: exact.of(true) } : {}) });
+  const end = view.state.selection.main.head, o = view.state.field(model).doc.objs.find((x) => x.kind === "math" && x.to === end);
+  if (!o) return;
+  view.dispatch({ selection: { anchor: o.from, head: o.to } });
+  if (!seed) {
+    example.on = true;
+    example.cancel = (as) => {
+      example.on = false;
+      const s = view.state.field(model).session, at = s?.kind === "math" ? s : null;
+      if (!at) return;
+      view.dispatch({ changes: { from: at.from, to: at.to, insert: as }, selection: { anchor: at.from + as.length }, annotations: exact.of(true), userEvent: "input.type" });
+      view.focus();
+    };
+  }
+  focusPanel(!seed);
+}
+/** Takes the example away once you have left it. */
+const tidy = EditorView.updateListener.of((u) => {
+  if (!example.on) return;
+  const was = u.startState.field(model).session, now = u.state.field(model).session;
+  if (!was || was.kind !== "math" || (now && now.uid === was.uid)) return;
+  example.on = false;
+  const from = u.changes.mapPos(was.from, -1);
+  queueMicrotask(() => { if (u.view.state.sliceDoc(from, from + 3) === "$x$") u.view.dispatch({ changes: { from, to: from + 3 }, annotations: exact.of(true), userEvent: "delete" }); });
+});
 export function closePanel(view: EditorView) {
   const s = view.state.field(model).session;
   view.dispatch({ effects: closeIt.of(null), ...(s && s.kind !== "heading" ? { selection: { anchor: s.to } } : {}) });
@@ -277,6 +322,14 @@ const erase = (dir: 1 | -1): Command => (view) => {
   if (edge) { view.dispatch({ selection: { anchor: dir < 0 ? edge.close : edge.open } }); return erase(dir)(view); }
   const o = d.objs.find((x) => head === (dir < 0 ? x.to : x.from));
   if (o) return selectObj(view, o);
+  const memo = dir < 0 ? memos(state, d).find((m) => m.open === head) : undefined;
+  if (memo) {
+    // Taking the label off would put a private note in the paper, so only an empty one goes.
+    if (state.sliceDoc(memo.open, memo.to).trim()) return true;
+    const l = state.doc.lineAt(memo.from), own = !state.sliceDoc(l.from, memo.from).trim(), from = own && l.from ? l.from - 1 : memo.from;
+    view.dispatch({ changes: { from, to: memo.to }, selection: { anchor: from }, userEvent: "delete", annotations: exact.of(true), scrollIntoView: true });
+    return true;
+  }
   const line = state.doc.lineAt(head);
   if (!line.text.trim() && dir < 0 && line.number > 1) {
     let n = line.number - 1;
@@ -303,6 +356,11 @@ const enter: Command = (view) => {
   if (selected(view)) { focusPanel(); return true; }
   const { from, to } = sel(view), line = state.doc.lineAt(from);
   if (d.lines.some((l) => l.pos === line.from && l.cls === "l-code")) return false;
+  // From inside a note, Enter goes on to the paper and leaves the note whole.
+  if (from === to && d.comments.some((c) => c.from < from && from <= c.to)) {
+    view.dispatch({ changes: { from: line.to, insert: "\n\n" }, selection: { anchor: line.to + 2 }, scrollIntoView: true, userEvent: "input", annotations: exact.of(true) });
+    return true;
+  }
   const h = wrapAt(d, from, true);
   if (h && h.style !== "h4") {
     const rest = state.sliceDoc(to, h.close);
@@ -318,6 +376,14 @@ const enter: Command = (view) => {
     const own = /^[ \t]*\\item\s*$/.test(line.text), after = own ? /^\s*\\end\{(itemize|enumerate|description)\}/.exec(state.sliceDoc(line.to)) : null;
     if (after) {
       const end = line.to + after[0].length, cut = line.from ? line.from - 1 : 0;
+      // Out of a list inside a list is on to the next point of the outer one.
+      const open: string[] = [];
+      for (const m of state.sliceDoc(d.bodyFrom, line.from).matchAll(/^([ \t]*)\\(begin|end)\{(?:itemize|enumerate|description)\}/gm)) if (m[2] === "begin") open.push(m[1]); else open.pop();
+      if (open.length > 1) {
+        const next = `\n${open.at(-1)}\\item `;
+        view.dispatch({ changes: [{ from: cut, to: line.to }, { from: end, insert: next }], selection: { anchor: end - (line.to - cut) + next.length }, scrollIntoView: true, userEvent: "input" });
+        return true;
+      }
       view.dispatch({ changes: [{ from: cut, to: line.to }, { from: end, insert: "\n\n" }], selection: { anchor: end - (line.to - cut) + 2 }, scrollIntoView: true, userEvent: "input" });
       return true;
     }
@@ -352,7 +418,7 @@ export const style = (cmd: "textbf" | "emph"): Command => (view) => {
 
 /** Keeps typing and deleting from breaking the commands that are hidden from view. */
 const guard = EditorState.transactionFilter.of((tr) => {
-  if (!tr.docChanged || tr.annotation(fromPanel) || !(tr.isUserEvent("input") || tr.isUserEvent("delete")) || tr.isUserEvent("input.type.compose")) return tr;
+  if (!tr.docChanged || tr.annotation(fromPanel) || tr.annotation(exact) || !(tr.isUserEvent("input") || tr.isUserEvent("delete")) || tr.isUserEvent("input.type.compose")) return tr;
   const changes: { from: number; to: number; text: string }[] = [];
   tr.changes.iterChanges((from, to, _a, _b, ins) => changes.push({ from, to, text: ins.toString() }));
   if (changes.length !== 1) return tr;
@@ -362,9 +428,12 @@ const guard = EditorState.transactionFilter.of((tr) => {
 
   if (from < to) {
     if (text && d.objs.some((o) => o.from === from && o.to === to)) return redo({ from: to, insert: text }, to + text.length);
+    // Joining a line onto a comment would hide it from the paper.
+    const line = state.doc.lineAt(to);
+    if (!text && from < line.from && state.sliceDoc(to, line.to).trim() && d.comments.some((c) => c.from < from && from <= c.to)) return { selection: { anchor: from }, scrollIntoView: true };
     // Cutting across a file's edge leaves the file in place.
     // Cutting through styled text: drop the words, keep both halves of the command.
-    const keep = [...d.wraps, ...d.files, ...d.tails].filter((w) => !(from <= w.from && w.to <= to)).flatMap((w) => [{ from: w.from, to: w.open }, { from: w.close, to: w.to }]).filter((k) => k.from < to && k.to > from).sort((a, b) => a.from - b.from);
+    const keep = [...d.wraps, ...d.files, ...d.tails, ...memos(state, d)].filter((w) => !(from <= w.from && w.to <= to)).flatMap((w) => [{ from: w.from, to: w.open }, { from: w.close, to: w.to }]).filter((k) => k.from < to && k.to > from).sort((a, b) => a.from - b.from);
     if (!keep.length) return tr;
     const cuts: { from: number; to: number; insert?: string }[] = [];
     let p = from;
@@ -407,7 +476,7 @@ const noMarks = (t: string) => t.replace(/[\ue000\ue002][^\n]*\n|\n?[\ue001\ue00
 
 export function extensions() {
   return [
-    sealed, model, guard,
+    sealed, model, guard, tidy,
     EditorView.clipboardInputFilter.of(noMarks), EditorView.clipboardOutputFilter.of(noMarks), mouse, history(), drawSelection(), EditorView.lineWrapping,
     EditorView.scrollMargins.of(() => ({ top: 78, bottom: 40 })), // clear of the bar at the top
     EditorView.contentAttributes.of({ spellcheck: "true", "aria-label": "Document" }),
@@ -445,7 +514,8 @@ export function insert(view: EditorView, text: string, own: boolean, { caret, ex
     pre = l.text.trim() ? "\n\n" : l.number > 1 && doc.line(l.number - 1).text.trim() ? "\n" : "";
     post = l.number < doc.lines && doc.line(l.number + 1).text.trim() ? "\n" : "";
   }
-  const tr = state.update({ changes: [...extra, { from, to, insert: pre + text + post }], userEvent: "insert" });
+  // A new file brings its own marks, which only a change that skips the filters can add.
+  const changes = [...extra, { from, to, insert: pre + text + post }], tr = state.update({ changes, userEvent: "insert", filter: !extra.some((x) => MARKS.test(x.insert)) });
   view.dispatch(tr);
   const at = tr.changes.mapPos(from, -1) + pre.length;
   const o = open && caret === undefined ? view.state.field(model).doc.objs.find((x) => x.from === at) : undefined;

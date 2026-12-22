@@ -11,6 +11,11 @@ interface Ask { doc(): Doc; text(): string; /** Where the cross-reference is. */
 const svg = (tag: string, at: Record<string, string | number>) => { const n = document.createElementNS("http://www.w3.org/2000/svg", tag); for (const k in at) n.setAttribute(k, String(at[k])); return n; };
 const WIDE = 52;
 
+/** “fig 3” means Figure 3, and “eq” the equations; anything else is looked for in the words. */
+export function matching<T>(all: T[], q: string, of: (x: T) => Target): { list: T[]; exact: boolean } {
+  const w = q.toLowerCase().trim().split(/\s+/).filter(Boolean), kind = (x: string) => all.some((z) => of(z).kind.toLowerCase().startsWith(x)), hit = all.filter((z) => !!w.length && w.every((x) => of(z).kind.toLowerCase().startsWith(x) || of(z).num.toLowerCase() === x));
+  return hit.length && w.some(kind) ? { list: hit, exact: true } : { list: all.filter((z) => { const t = of(z); return fits(q, `${t.kind} ${t.num} ${t.text} ${t.label ?? ""}`); }), exact: false };
+}
 export function targetList({ doc, text, here, now, done, foot = "" }: Ask): Chooser {
   let all: Row[] | null = null, shown: Row[] = [];
   const gather = () => {
@@ -47,9 +52,7 @@ export function targetList({ doc, text, here, now, done, foot = "" }: Ask): Choo
     label: "Find a section, figure, table or equation", foot, cls: "links",
     items: (q) => {
       all ??= gather();
-      // “fig 3” means Figure 3, and “eq” the equations; anything else is looked for in the words.
-      const w = q.toLowerCase().trim().split(/\s+/).filter(Boolean), kind = (x: string) => all!.some(({ t }) => t.kind.toLowerCase().startsWith(x)), exact = all.filter(({ t }) => !!w.length && w.every((x) => t.kind.toLowerCase().startsWith(x) || t.num.toLowerCase() === x));
-      shown = (exact.length && w.some(kind) ? exact : all.filter(({ t }) => fits(q, `${t.kind} ${t.num} ${t.text} ${t.label ?? ""}`))).slice(0, 300);
+      shown = matching(all, q, (z) => z.t).list.slice(0, 300);
       return shown.map((z): Choice => ({ cls: z.level ? `l-sec lv${Math.min(3, z.level)}` : "l-item", group: q && !z.level ? z.under || undefined : undefined, name: `${z.t.kind} ${z.t.num}, ${z.t.text}`, on: !!z.t.label && now().includes(z.t.label), run: () => done(z.t), nodes: () => face(z) }));
     },
     first: () => { const h = here(); if (h === null) return 0; const i = shown.findIndex((z) => z.t.pos > h); return Math.max(0, (i < 0 ? shown.length : i) - 1); },

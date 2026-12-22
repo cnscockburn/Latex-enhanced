@@ -1,11 +1,13 @@
 /**
  * Checks references against Crossref, the register most journals put their DOIs in.
  * Only a cited work's DOI, or its title, first author and year, is ever sent.
+ * arXiv papers, and DOIs Crossref doesn't hold, are looked up with DataCite.
  */
 import { names, yearOf, type Entry } from "./bib";
 import { decode } from "./bibtext";
+import { leads, type Lead } from "./gather";
 
-export interface Work { doi: string; title: string; subtitle: string; authors: string[]; years: string[]; journal: string[]; volume: string; number: string; pages: string; type: string }
+export interface Work { doi: string; title: string; subtitle: string; authors: string[]; years: string[]; journal: string[]; volume: string; number: string; pages: string; type: string; /** Its arXiv number. */ eprint?: string }
 export interface Difference { field: string; theirs: string; missing: boolean }
 export type Result =
   | { state: "unchecked" | "busy" | "nodoi" | "elsewhere" | "nomatch" }
@@ -146,14 +148,49 @@ export function pick(title: string, first: string, year: number, list: Work[], b
 }
 /** Works for something typed: a DOI, or any words from a title. */
 export async function lookup(q: string): Promise<Work[]> {
-  const doi = /10\.\d{4,9}\/\S+/.exec(q)?.[0], r = await ask(doi ? `https://api.crossref.org/works/${encodeURIComponent(doi)}` : `https://api.crossref.org/works?rows=6&query.bibliographic=${encodeURIComponent(q)}`);
-  if (r.status === 404) return [];
+  const one = leads(q).list[0];
+  if (one && one.kind !== "bibtex") { const w = await fetchWork(one); return w ? [w] : []; }
+  const r = await ask(`https://api.crossref.org/works?rows=6&query.bibliographic=${encodeURIComponent(q)}`);
   if (!r.ok) throw new Error(String(r.status));
-  const m = (await r.json()).message;
-  return (doi ? [m as Raw] : (m.items as Raw[])).map(readWork).filter((w) => w.title);
+  return ((await r.json()).message.items as Raw[]).map(readWork).filter((w) => w.title);
+}
+/** Reads a DataCite record. */
+export function readCite(a: Raw): Work {
+  const doi = String(a.doi ?? ""), title = (a.titles ?? []).find((t: Raw) => !t.titleType) ?? a.titles?.[0], sub = (a.titles ?? []).find((t: Raw) => t.titleType === "Subtitle"), eprint = /^10\.48550\/arxiv\.(.+)$/i.exec(doi)?.[1], kind = String(a.types?.resourceTypeGeneral ?? "");
+  return {
+    doi: eprint ? `10.48550/arXiv.${eprint}` : doi, title: tidy(title?.title), subtitle: tidy(sub?.title), type: { JournalArticle: "journal-article", ConferencePaper: "proceedings-article", Book: "book", BookChapter: "book-chapter", Report: "report", Dissertation: "dissertation" }[kind] ?? "posted-content",
+    authors: (a.creators ?? []).map((c: Raw) => (c.familyName ? tidy(`${c.familyName}${c.givenName ? `, ${c.givenName}` : ""}`) : tidy(c.name))).filter(Boolean),
+    years: a.publicationYear ? [String(a.publicationYear)] : [], journal: a.container?.title ? [tidy(a.container.title)] : [], volume: tidy(a.container?.volume), number: tidy(a.container?.issue), pages: tidy([a.container?.firstPage, a.container?.lastPage].filter(Boolean).join("-")), ...(eprint ? { eprint } : {}),
+  };
+}
+/** The work with this DOI or arXiv number, or null if nobody holds its details. */
+export async function fetchWork(l: Exclude<Lead, { kind: "bibtex" }>): Promise<Work | null> {
+  if (l.kind === "doi") {
+    const r = await ask(`https://api.crossref.org/works/${encodeURIComponent(l.id)}`);
+    if (r.ok) { const w = readWork((await r.json()).message); if (w.title) return w; } else if (r.status !== 404) throw new Error(String(r.status));
+  }
+  const r = await ask(`https://api.datacite.org/dois/${encodeURIComponent(l.kind === "arxiv" ? `10.48550/arXiv.${l.id}` : l.id)}`);
+  if (r.status === 404) return null;
+  if (!r.ok) throw new Error(String(r.status));
+  const w = readCite((await r.json()).data.attributes);
+  return w.title ? w : null;
+}
+/** An entry's details, to compare with others. */
+export const asWork = (e: Entry): Work => ({ doi: cleanDoi(e.fields.doi), title: words(e.fields.title), subtitle: "", authors: names(e.fields.author ?? e.fields.editor ?? "").map((n) => words(n.first ? `${n.last}, ${n.first}` : n.last)), years: [yearOf(e)], journal: [], volume: "", number: "", pages: "", type: "", eprint: e.fields.eprint });
+/** The reference that is this work already. `sure` is false when only the title and first author agree, as with a preprint and its published paper. */
+export function twin(w: Work, bib: Map<string, { entry?: Entry }>): { key: string; sure: boolean } | null {
+  const doi = cleanDoi(w.doi).toLowerCase(), first = surname(w.authors[0]?.split(",")[0] ?? "");
+  let near: string | null = null;
+  for (const [key, { entry: e }] of bib) {
+    if (!e) continue;
+    const m = asWork(e), num = (m.eprint ?? /arXiv:\s*([\w.\/-]+)/i.exec(e.fields.howpublished ?? e.fields.journal ?? "")?.[1] ?? /^10\.48550\/arxiv\.(.+)/i.exec(m.doi)?.[1])?.replace(/v\d+$/, "");
+    if ((doi && m.doi.toLowerCase() === doi) || (w.eprint && num === w.eprint)) return { key, sure: true };
+    if (!near && w.title && m.title && sameTitle(m.title, w) && (!first || !m.authors.length || surname(m.authors[0].split(",")[0]) === first)) near = key;
+  }
+  return near ? { key: near, sure: false } : null;
 }
 /** Keeps what Crossref said about a work, so it needn't be asked again. */
-export const learn = (w: Work) => { byDoi.set(w.doi.toLowerCase(), w); };
+export const learn = (w: Work) => { if (!w.eprint) byDoi.set(w.doi.toLowerCase(), w); };
 let running = 0;
 export const checking = () => running > 0;
 export function stopChecking() { running = 0; tell(); }

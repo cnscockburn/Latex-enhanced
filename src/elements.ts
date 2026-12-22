@@ -1,8 +1,8 @@
 /** What a new element needs around it: packages, labels, theorem names, reference entries. All plain text in, plain text out. */
-import type { Entry } from "./bib";
+import { reference, shortNames, yearOf, type Entry } from "./bib";
 import { encode } from "./bibtext";
 import type { Work } from "./crossref";
-import { closeBrace, type Doc, type Span } from "./parse";
+import { closeBrace, END, TAIL, type Doc, type Span } from "./parse";
 import type { Change } from "./plot";
 
 // --- the document setup ---
@@ -115,7 +115,7 @@ export function entryFields(w: Work): [string, string][] {
   const type = KIND[w.type] ?? "misc", t = (s: string) => encode(s, "text", "{");
   const people = w.authors.map((a) => { const x = t(a); return !a.includes(",") || /\sand\s/i.test(a) ? `{${x}}` : x; }).join(" and ");
   const where = type === "article" ? "journal" : /^in/.test(type) ? "booktitle" : "";
-  return ([["author", people], ["title", t(w.subtitle && !w.title.includes(":") ? `${w.title}: ${w.subtitle}` : w.title)], [where, t(w.journal[0] ?? "")], ["year", w.years[0] ?? ""], ["volume", t(w.volume)], ["number", t(w.number)], ["pages", w.pages.replace(/\s*[-–]+\s*/g, "--")], ["doi", encode(w.doi, "raw", "{")]] as [string, string][]).filter(([k, v]) => k && v);
+  return ([["author", people], ["title", t(w.subtitle && !w.title.includes(":") ? `${w.title}: ${w.subtitle}` : w.title)], [where, t(w.journal[0] ?? "")], ["year", w.years[0] ?? ""], ["volume", t(w.volume)], ["number", t(w.number)], ["pages", w.pages.replace(/\s*[-–]+\s*/g, "--")], ["howpublished", w.eprint ? `arXiv:${w.eprint}` : ""], ["doi", encode(w.doi, "raw", "{")]] as [string, string][]).filter(([k, v]) => k && v);
 }
 /** A new .bib entry, laid out like the last one in the file. */
 export function entrySource(w: Work, key: string, bib = ""): string {
@@ -123,3 +123,22 @@ export function entrySource(w: Work, key: string, bib = ""): string {
   return `@${KIND[w.type] ?? "misc"}{${key},\n${f.map(([k, v]) => `${like?.[1] ?? "  "}${k.padEnd(wide)} = {${v}}`).join(",\n")}\n}`;
 }
 export const asEntry = (w: Work, key: string): Entry => ({ key, type: KIND[w.type] ?? "misc", from: 0, to: 0, fields: Object.fromEntries(entryFields(w)), spans: {} });
+/** A reference to add: its name, and how to write it. */
+export interface NewRef { key: string; e: Entry; /** Its .bib entry, laid out to suit the file. */ source(bib: string): string }
+/** Puts new references where this paper keeps them. A paper with nowhere gets a .bib file at `path`, or a list of its own if it has no folder. */
+export function addRefs(text: string, d: Doc, list: NewRef[], path: string | null): Change[] {
+  if (!list.length) return [];
+  const t = d.tails.filter((x) => /\.bib$/i.test(x.path)).at(-1), last = [...d.bib.values()].filter((b) => !b.entry).at(-1);
+  const item = ({ key, e }: NewRef, numeric: boolean) => `\\bibitem${numeric ? "" : `[${shortNames(e)}(${yearOf(e)})]`}{${key}}\n${reference(e)}`;
+  if (t) {
+    let src = text.slice(t.open, t.close), out = "";
+    for (const r of list) { const add = `${src && !src.endsWith("\n") ? "\n" : ""}${src.trim() ? "\n" : ""}${r.source(src)}\n`; out += add; src += add; }
+    return [{ from: t.close, to: t.close, insert: out }];
+  }
+  if (last) return [{ from: last.to, to: last.to, insert: list.map((r) => `\n\n${item(r, d.numeric)}`).join("") }];
+  const end = /\\end\{document\}/.exec(text.slice(d.bodyFrom)), at = end ? d.bodyFrom + end.index : d.bodyTo, gap = /\n[ \t]*\n$/.test(text.slice(0, at)) ? "" : text[at - 1] === "\n" ? "\n" : "\n\n";
+  if (!path) return [{ from: at, to: at, insert: `${gap}\\begin{thebibliography}{99}\n\n${list.map((r) => item(r, true)).join("\n\n")}\n\n\\end{thebibliography}\n\n` }];
+  const name = path.split("/").pop()!, file = `${TAIL}${path}\n${list.map((r) => r.source("")).join("\n\n")}\n\n${END}`, modern = has(text, d, "biblatex"), setup = text.indexOf("\\begin{document}");
+  const say = modern ? "\\printbibliography" : `\\bibliographystyle{${/\\documentclass(\[[^\]]*\])?\{IEEEtran\}/.test(text) ? "IEEEtran" : has(text, d, "natbib") ? "plainnat" : "plain"}}\n\\bibliography{${name.replace(/\.bib$/, "")}}`;
+  return [...(modern && setup >= 0 ? [{ from: setup, to: setup, insert: `\\addbibresource{${name}}\n` }] : []), { from: at, to: at, insert: `${gap}${say}\n\n` }, { from: text.length, to: text.length, insert: file }];
+}

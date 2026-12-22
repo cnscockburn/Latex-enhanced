@@ -1,4 +1,5 @@
 /** The right column's inputs, one for each kind of element. Each is a view of the element's LaTeX: it reads the source and hands it back changed. */
+import { example } from "./editor";
 import { encode, decode } from "./bibtext";
 import type { Chooser } from "./chooser";
 import { targetList } from "./reflist";
@@ -6,6 +7,8 @@ import { captionSpan, twoColumns, type Target } from "./elements";
 import { closeBrace, type Span } from "./parse";
 import { Piece, type Host } from "./piece";
 import { isNumber } from "./paste";
+import { picture as thumb } from "./images";
+import { readPics, setPics, type Pic } from "./pictures";
 import { Points } from "./points";
 import { addSeries, axisOption, dropSeries, formula, pairsOf, readPlot, seriesOption, setBody, setLegend, setPairs, type Plot } from "./plot";
 import { el, math } from "./render";
@@ -68,8 +71,11 @@ export class MathForm implements Form {
   private many = check("Several lines, lined up at &", (yes) => { const x = this.now(); if (!x) return; this.host.put(setShell(this.host.src(), `${yes ? "align" : "equation"}${/^[a-z]+$/.test(x.env) ? "" : "*"}`), "input", ["amsmath"]); this.piece.focus(); });
   constructor(private host: Host, private display: boolean) {
     this.piece = new Piece(host, {
-      span: shell, trim: true, label: display ? "Equation, LaTeX" : "Maths, LaTeX", cls: "formula", change: () => this.suggest(),
+      span: shell, trim: true, label: display ? "Equation, LaTeX" : "Maths, LaTeX", cls: "formula", change: (_, typed) => { if (typed) example.on = false; this.suggest(); },
       keys: [
+        // A second $ closes what the first one opened, and Backspace on an untouched example says it was money after all.
+        { key: "$", run: (v) => { if (display || /\\$/.test(v.state.sliceDoc(0, v.state.selection.main.head))) return false; if (!example.on) host.done(); return true; } },
+        { key: "Backspace", run: () => { if (!example.on) return false; example.cancel("\\$"); return true; } },
         { key: "Tab", run: () => this.accept() || this.next() },
         { key: "Enter", run: (v) => { if (!display) { host.done(); return true; } if (!MANY.test(this.now()?.env ?? "")) return false; v.dispatch(v.state.replaceSelection(" \\\\\n  "), { userEvent: "input" }); return true; } },
       ],
@@ -185,29 +191,54 @@ export class PictureForm implements Form {
   private size = el("span");
   private snaps: HTMLElement;
   private wide;
+  private beside: HTMLButtonElement;
+  private one = el("div", "form");
+  private many = el("div", "form");
+  private drawn = "";
+  private swap: (i: number, from: HTMLElement) => void;
   constructor(private host: Host, shop: Shop) {
     this.caption = captionSpan(host.src()) ? caption(host, "What the picture shows") : null;
     this.wide = across(host, shop, "figure");
+    this.beside = act("Put another beside it", () => shop.picture(this.beside, "", (n) => { const s = host.src(), p = readPics(s); if (p) host.put(setPics(s, [...p, { name: n, opts: "" }]), "input"); this.sync(); }));
+    this.swap = (i, from) => shop.picture(from, readPics(host.src())?.[i].name ?? "", (n) => { const p = readPics(host.src()); if (p) this.lay(p.map((x, k) => (k === i ? { ...x, name: n } : x))); });
     const change = act("Change", () => shop.picture(change, this.name.textContent ?? "", (n) => { const s = host.src(), p = readPicture(s); if (p) host.put(s.slice(0, p.name.from) + n + s.slice(p.name.to), "input"); this.focus(); }));
     change.setAttribute("aria-label", "Change the picture");
     this.range.type = "range"; this.range.min = "10"; this.range.max = "100"; this.range.step = "5"; this.range.setAttribute("aria-label", "Width");
     this.range.oninput = () => { host.put(setShare(host.src(), Number(this.range.value) / 100), "input.control"); this.sync(); };
     const snap = ([["Third", 0.33], ["Half", 0.5], ["Three quarters", 0.75], ["Full", 1]] as const).map(([name, v]) => { const b = act(name, () => { host.put(setShare(host.src(), v), "input.control"); this.sync(); }); b.className = ""; b.dataset.v = String(v); return b; });
     this.snaps = el("div", "set words", ...snap); this.snaps.setAttribute("role", "group"); this.snaps.setAttribute("aria-label", "Width");
-    this.dom.append(...(this.caption ? [row("Caption", this.caption.dom)] : []), el("div", "p-row", this.name, change), el("div", "width", el("label", "p-row", this.size, this.range), this.snaps), this.wide.dom);
+    this.dom.append(...(this.caption ? [row("Caption", this.caption.dom)] : []), this.one, this.many, this.beside, this.wide.dom);
+    this.one.append(el("div", "p-row", this.name, change), el("div", "width", el("label", "p-row", this.size, this.range), this.snaps));
     undoKeys(this.dom, host, () => this.sync());
     this.sync();
   }
   sync() {
-    const s = this.host.src(), p = readPicture(s);
-    if (!p || (this.caption && !this.caption.sync())) return false;
+    const s = this.host.src(), p = readPicture(s), all = readPics(s);
+    if ((!p && !all) || (this.caption && !this.caption.sync())) return false;
+    this.beside.hidden = !all || all.length > 5; this.beside.textContent = all && all.length > 1 ? "Add another" : "Put another beside it";
+    this.one.hidden = !p; this.many.hidden = !!p; this.wide.sync();
+    if (!p) { this.row(all!); return true; }
     this.name.textContent = s.slice(p.name.from, p.name.to); this.name.title = this.name.textContent;
     this.range.value = String(Math.round((p.share ?? 1) * 100)); this.size.textContent = p.share === null ? "At its own size" : p.share === 1 ? "Full width" : `${Math.round(p.share * 100)}% of the width`;
     for (const b of this.snaps.children as Iterable<HTMLElement> & HTMLCollection) b.setAttribute("aria-pressed", String(Math.abs(Number(b.dataset.v) - (p.share ?? 0)) < 0.004));
     this.wide.sync();
     return true;
   }
-  focus() { if (this.caption) this.caption.focus(); else this.range.focus({ preventScroll: true }); }
+  private lay(want: { name: string; opts: string }[]) { this.host.put(setPics(this.host.src(), want), "input"); this.sync(); }
+  /** Several pictures, in the order they are printed. */
+  private row(all: Pic[]) {
+    const now = all.map((p) => p.name).join("|");
+    if (now === this.drawn && this.many.childElementCount) return;
+    this.drawn = now;
+    const move = (i: number, by: number) => { const a = [...all]; [a[i], a[i + by]] = [a[i + by], a[i]]; this.lay(a); (this.many.querySelectorAll<HTMLElement>(".pc")[i + by]?.querySelector("button") as HTMLElement | null)?.focus({ preventScroll: true }); };
+    const small = (t: string, says: string, off: boolean, f: () => void) => { const b = el("button", "", t); b.type = "button"; b.title = says; b.setAttribute("aria-label", says); b.disabled = off; b.onclick = f; return b; };
+    this.many.replaceChildren(el("div", "pcs", ...all.map((p, i) => {
+      const base = p.name.split("/").pop()!, pic = el("button", "thumb", thumb(p.name, null));
+      pic.type = "button"; pic.title = `Change ${p.name}`; pic.setAttribute("aria-label", `Change ${base}`); pic.onclick = () => this.swap(i, pic);
+      return el("div", "pc", pic, el("span", "path", base), el("div", "tools", small("←", `Move ${base} earlier`, i === 0, () => move(i, -1)), small("→", `Move ${base} later`, i === all.length - 1, () => move(i, 1)), small("×", `Take out ${base}`, false, () => this.lay(all.filter((_, k) => k !== i)))));
+    })));
+  }
+  focus() { if (this.caption) this.caption.focus(); else if (this.one.hidden) this.many.querySelector<HTMLElement>("button")?.focus({ preventScroll: true }); else this.range.focus({ preventScroll: true }); }
   destroy() { this.caption?.destroy(); }
 }
 

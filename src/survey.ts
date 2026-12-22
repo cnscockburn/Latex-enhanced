@@ -20,7 +20,7 @@ export interface Thread { from: number; to: number; a: number; b: number; kind: 
 export interface Issue { text: string; at: number; sheet: number }
 export interface Atlas { sheets: Sheet[]; things: Thing[]; threads: Thread[]; cites: { at: number; sheet: number }[]; issues: Issue[] }
 
-export const wordCount = (s: string) => (s.replace(/(?<!\\)%.*/g, "").replace(/\$[^$]*\$/g, " x ").replace(/\\(begin|end|label|ref|eqref|cref|Cref|autoref|cite\w*|input|include|includegraphics|vspace|hspace)\*?\s*(\[[^\]]*\])?\s*\{[^}]*\}/g, " ").replace(/\\[a-zA-Z]+\*?|[{}\ue000-\ue003]/g, " ").match(/[\p{L}\p{N}][\p{L}\p{N}'’.-]*/gu) ?? []).length;
+export const wordCount = (s: string) => (s.replace(/(?<!\\)%.*/g, "").replace(/\\\$/g, "").replace(/\$[^$]*\$/g, " x ").replace(/\\(begin|end|label|ref|eqref|cref|Cref|autoref|cite\w*|input|include|includegraphics|vspace|hspace)\*?\s*(\[[^\]]*\])?\s*\{[^}]*\}/g, " ").replace(/\\[a-zA-Z]+\*?|[{}\ue000-\ue003]/g, " ").match(/[\p{L}\p{N}][\p{L}\p{N}'’.-]*/gu) ?? []).length;
 /** Where the sections stop and the end matter starts. */
 const STOP = /^[ \t]*\\(bibliography|printbibliography|bibliographystyle|appendix|backmatter|begin\{thebibliography\}|end\{document\})/m;
 const lineStart = (t: string, i: number) => t.lastIndexOf("\n", i - 1) + 1, lineEnd = (t: string, i: number) => { const e = t.indexOf("\n", i); return e < 0 ? t.length : e; };

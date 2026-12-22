@@ -19,6 +19,7 @@ interface DirHandle {
   kind: "directory"; name: string;
   getDirectoryHandle(n: string, o?: { create: boolean }): Promise<DirHandle>; getFileHandle(n: string, o?: { create: boolean }): Promise<FileHandle>;
   resolve(h: FileHandle): Promise<string[] | null>; values(): AsyncIterable<FileHandle | DirHandle>;
+  removeEntry(n: string): Promise<void>;
   requestPermission(o: { mode: "readwrite" }): Promise<string>;
 }
 type Pickers = { showOpenFilePicker?(o: object): Promise<FileHandle[]>; showSaveFilePicker?(o: object): Promise<FileHandle>; showDirectoryPicker?(o: object): Promise<DirHandle> };
@@ -41,6 +42,8 @@ export interface Place {
   /** Every .tex file, in folders too. */
   sources?(): Promise<string[]>;
   add?(path: string, b: Bytes): Promise<boolean>;
+  stamp?(path: string): Promise<number | null>;
+  remove?(path: string): Promise<void>;
   dir?: DirHandle;
 }
 const PICTURE = /\.(pdf|png|jpe?g)$/i, SKIP = /^(\.|node_modules$|build$|dist$|out$|_minted)/i;
@@ -64,6 +67,8 @@ export function inFolder(dir: DirHandle): Place {
     async stale(path) { const f = await (await at(path))?.getFile(); return !!f && seen.has(path) && f.lastModified !== seen.get(path); },
     async tex() { const out: string[] = []; for await (const h of dir.values()) if (h.kind === "file" && h.name.toLowerCase().endsWith(".tex")) out.push(h.name); return out.sort(); },
     pictures: () => within(PICTURE), sources: () => within(/\.tex$/i),
+    async stamp(path) { return (await (await at(path))?.getFile())?.lastModified ?? null; },
+    async remove(path) { const names = path.split("/"), last = names.pop()!; let d = dir; for (const n of names) d = await d.getDirectoryHandle(n); await d.removeEntry(last); },
     async add(path, b) {
       if (await at(path)) return false;
       const names = path.split("/"), last = names.pop()!;

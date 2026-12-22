@@ -1,4 +1,5 @@
 /** The right column: the source of whatever you are on, and controls where they help. */
+import { readPics } from "./pictures";
 import { defaultKeymap, redo, undo } from "@codemirror/commands";
 import { Annotation, EditorState } from "@codemirror/state";
 import { EditorView, keymap, type ViewUpdate } from "@codemirror/view";
@@ -16,7 +17,7 @@ import { readPlot, type Change } from "./plot";
 /** What the column asks of the rest of the app. */
 export interface Desk {
   picture(from: HTMLElement, now: string, done: (name: string) => void): void;
-  works(from: HTMLElement, now: string[], done: (keys: string[], bib: Change | null) => void): void;
+  works(from: HTMLElement, now: string[], done: (keys: string[], bib: Change[]) => void): void;
   added(packages: string[]): void;
 }
 
@@ -105,7 +106,7 @@ export class Panel {
     const more = el("button", "act", "Add or remove works");
     more.type = "button"; more.onclick = () => this.desk.works(more, this.keys(s), (keys, bib) => {
       const n = this.main.state.field(model).session, src = n && this.main.state.sliceDoc(n.from, n.to), k = (src?.lastIndexOf("{") ?? -1) + 1;
-      if (n && src && k && keys.length) { this.apply([...(bib ? [bib] : []), { from: n.from + k, to: n.from + src.lastIndexOf("}"), insert: keys.join(",") }], "input"); this.pick = keys.length - 1; this.focus(); }
+      if (n && src && k && keys.length) { this.apply([...bib, { from: n.from + k, to: n.from + src.lastIndexOf("}"), insert: keys.join(",") }], "input"); this.pick = keys.length - 1; this.focus(); }
     });
     this.dom.append(el("p", "p-foot", ...(s.kind === "cite" ? [more] : []), flip));
     if (s.kind === "cite") { this.dom.append(el("div", "p-label", "In the text")); this.source(s, 0); }
@@ -140,7 +141,7 @@ export class Panel {
       case "math": case "display": return !!shell(src);
       case "note": return /^\\footnote\{/.test(src);
       case "table": return !!readGrid(src);
-      case "figure": return !!readPlot(src) || !!readPicture(src);
+      case "figure": return !!readPlot(src) || !!readPicture(src) || !!readPics(src);
       case "ref": return !/\{[^}]*,[^}]*\}\s*$/.test(src);
       default: return false;
     }

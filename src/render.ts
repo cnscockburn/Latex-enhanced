@@ -307,7 +307,7 @@ export function drawObj(o: Obj, src: string, d: Doc, field: (f: string) => strin
       break;
     }
     case "refs": {
-      n.append(el("div", "refs-top", el("span", "refs-h", "References"), el("button", "act refs-check"), el("span", "refs-sum")));
+      n.append(el("div", "refs-top", el("span", "refs-h", "References"), el("button", "act refs-add", "Add reference"), el("button", "act refs-check"), el("span", "refs-sum")));
       if (!/^\\begin/.test(src)) {
         d.cited.forEach((key, i) => {
           const b = d.bib.get(key);
@@ -317,6 +317,13 @@ export function drawObj(o: Obj, src: string, d: Doc, field: (f: string) => strin
           n.append(e);
         });
         if (!d.cited.length) n.append(el("div", "holder", "Cited works will be listed here."));
+        const rest = [...d.bib].filter(([k, b]) => b.entry && !d.cited.includes(k));
+        if (rest.length) {
+          const b = el("button", "act refs-more"), box = el("div", "refs-rest", ...rest.map(([key, x]) => { const e = el("div", "ref-entry", el("span", "ref-t", richText(reference(x.entry!), d))); e.dataset.key = key; return e; }));
+          const show = () => { box.hidden = !spare; b.setAttribute("aria-expanded", String(spare)); b.textContent = `${spare ? "Hide" : "Show"} ${rest.length === 1 ? "the one" : rest.length} not cited, which won’t be printed`; };
+          b.type = "button"; b.onclick = () => { spare = !spare; show(); }; show();
+          n.append(b, box);
+        }
       } else for (const [key, b] of d.bib) { if (b.from < o.from || b.to > o.to) continue; const e = el("div", "ref-entry", richText(src.slice(b.bodyFrom - o.from, b.to - o.from).trim(), d)); e.dataset.key = key; n.append(e); }
       paintRefs(n, d);
       break;
@@ -343,6 +350,9 @@ export function statusOf(e: Entry): { text: string; cls: string } {
     default: return { text: "", cls: "" };
   }
 }
+/** What the reference list's own buttons do. */
+export const refDesk: { add(from: HTMLElement): void } = { add: () => {} };
+let spare = false;
 /** Writes the latest results into a drawn reference list. */
 export function paintRefs(n: ParentNode, d: Doc) {
   const list = d.cited.flatMap((k) => d.bib.get(k)?.entry ?? []), b = n.querySelector<HTMLButtonElement>(".refs-check");
@@ -355,6 +365,8 @@ export function paintRefs(n: ParentNode, d: Doc) {
     if (s.textContent !== t.text) s.textContent = t.text;
     s.className = `s ${t.cls}`;
   }
+  const add = n.querySelector<HTMLButtonElement>(".refs-add")!;
+  add.type = "button"; add.onclick = () => refDesk.add(add);
   b.type = "button"; b.hidden = !list.length;
   b.textContent = checking() ? "Stop" : "Check DOIs with Crossref";
   b.onclick = () => (checking() ? stopChecking() : void checkAll(list));
