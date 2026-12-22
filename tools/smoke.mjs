@@ -2,11 +2,12 @@
 // Opens a paper in the finished app, checks it is drawn, then tries what a hostile page or paper would try.
 // Meant for GitHub's computers. Here it works too, but adds its test paper to your recent papers.
 import { spawn, execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const top = mkdtempSync(join(tmpdir(), "le-smoke-")), dir = join(top, "paper"), port = 9345;
+// The temporary folder can come with a shortened name (RUNNER~1), and the app knows folders by their full one.
+const top = realpathSync.native(mkdtempSync(join(tmpdir(), "le-smoke-"))), dir = join(top, "paper"), port = 9345;
 mkdirSync(dir);
 writeFileSync(join(dir, "main.tex"), "\\documentclass{article}\n\\title{A smoke test}\n\\begin{document}\n\\maketitle\n\\section{Hello}\nIt opened, and $x^2$ is drawn.\n\\end{document}\n");
 execFileSync("git", ["init", "--quiet"], { cwd: dir });
