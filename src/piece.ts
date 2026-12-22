@@ -9,6 +9,7 @@ import { balanced } from "./bibtext";
 import { parse, type Doc, type Span } from "./parse";
 import { MARKS } from "./project";
 import { drawObj, el } from "./render";
+import { spellPiece } from "./spell";
 
 /** The element a form edits. Forms read its source, and hand back the whole of it changed. */
 export interface Host {
@@ -104,8 +105,8 @@ export class Piece {
     const src = host.src(), at = o.span(src);
     this.view = new EditorView({
       state: EditorState.create({ doc: at ? src.slice(at.from, at.to) : "", extensions: [
-        o.words ? prose(() => host.doc()) : tokens, EditorView.lineWrapping, EditorState.tabSize.of(2), o.ghost ? placeholder(o.ghost) : [],
-        EditorView.contentAttributes.of({ "aria-label": o.label, spellcheck: String(!!o.words) }), EditorView.editorAttributes.of({ class: `piece ${o.words ? "words" : "tex-src"} ${o.cls ?? ""}` }),
+        o.words ? [prose(() => host.doc()), spellPiece(() => host.doc())] : tokens, EditorView.lineWrapping, EditorState.tabSize.of(2), o.ghost ? placeholder(o.ghost) : [],
+        EditorView.contentAttributes.of({ "aria-label": o.label, spellcheck: "false" }), EditorView.editorAttributes.of({ class: `piece ${o.words ? "words" : "tex-src"} ${o.cls ?? ""}` }),
         EditorView.domEventHandlers({
           beforeinput(e, v) { if (e.inputType !== "insertText" || !e.data || e.isComposing || v.composing) return false; e.preventDefault(); for (const c of e.data) type(v, c, !!o.words); return true; },
           paste(e, v) {

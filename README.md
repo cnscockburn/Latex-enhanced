@@ -38,6 +38,9 @@ The app opens the paper you had open last, saves without asking the browser's pe
 
 - Open a paper with Ctrl+Shift+O and choose its folder. Files pulled in with `\input` or `\include`, the `.bib` files and the figures all come with it, and the paper reads as one document. Use Chrome or Edge to save back to the same files.
 - Ctrl+S saves only the files you changed. If one was changed elsewhere in the meantime, you are asked first.
+- If the app or the computer stops before you save, opening the paper again shows what was lost and offers it back. The copy is made every few seconds in the app’s own folder; your files change only when you save.
+- Ctrl+F finds words anywhere in the paper, in every file, as you read them: a command in the middle of a phrase doesn’t hide it, and `50%` finds `50\%`. Results are grouped by section. Type a replacement to see each change before you make it, and untick any you don’t want; references start unticked, so other people’s titles stay as published. One undo takes them all back. "Search the code" looks at the LaTeX instead. F3 goes to the next one.
+- Words that look wrong have a dotted line under them. Right-click one, or press F7 to go through them. It works out British or American from the paper (its `babel` setting, or how it already spells), or choose in "How it looks". Authors and titles in your `.bib` files count as right, and each paper has its own list of added words. Everything is checked on your computer.
 - Ctrl+Enter (in the Windows app) shows the printed pages beside your text, and each save brings them up to date. Click a line of print to go to it in the text; as you move through the text, the page follows. "Full size" is for reading. Files LaTeX makes along the way stay out of your paper's folder.
 - Anything LaTeX trips over is under "things to look at", in plain words, with each missing label or reference listed once beside every place that asks for it. Click a place to go to it. The list opens by itself only for new mistakes. If a package is missing, you can install it from there with MiKTeX; nothing is downloaded until you click.
 - "Save the PDF" asks where to put it. "Send" packs what a journal or arXiv asks for into one `.zip`: the LaTeX files, the pictures and styles they use, and the finished reference list, without your notes to yourself.
@@ -79,4 +82,4 @@ Some papers can run programs on your computer: through git settings they arrive 
 
 ## Not there yet
 
-Find in document, and settling clashes between two people's changes. LaTeX the editor does not know is shown as code.
+Settling clashes between two people’s changes. LaTeX the editor does not know is shown as code.

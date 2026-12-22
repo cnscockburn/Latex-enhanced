@@ -1,5 +1,6 @@
 /** What hangs from the top line: the paper's own menu, and how things look. */
 import { el } from "./render";
+import type { Speech } from "./spell";
 
 const button = (cls: string, run: () => void, ...x: (Node | string)[]) => { const b = el("button", cls, ...x); b.type = "button"; b.onclick = run; return b; };
 export interface Row { name: string; /** What it is like now. A promise fills in when it is ready. */ now?: string | Promise<string>; hint?: string; run(): void }
@@ -45,7 +46,7 @@ export class PaperMenu extends Sheet {
   }
 }
 
-export interface Looks { theme: string; size: number; fade: boolean; contrast: boolean; para: boolean; steady: boolean; count: boolean; abstract: boolean; refs: boolean }
+export interface Looks { theme: string; size: number; fade: boolean; contrast: boolean; para: boolean; steady: boolean; count: boolean; abstract: boolean; refs: boolean; spell: Speech }
 export class LookSheet extends Sheet {
   constructor(back: () => void, private get: () => Looks, private set: (s: Partial<Looks>) => void) { super("look", "How it looks", back); }
   show(from: HTMLElement | null) { if (this.box.open) return; this.draw(); this.hang(from); this.box.querySelector<HTMLElement>("[aria-checked=true]")?.focus(); }
@@ -63,6 +64,7 @@ export class LookSheet extends Sheet {
       one("While you write, keep bright", [["This paragraph", { fade: true, para: true }, s.fade && s.para], ["This section", { fade: true, para: false }, s.fade && !s.para], ["Everything", { fade: false }, !s.fade]]),
       one("Your line", [["Stays in one place", { steady: true }, s.steady], ["Moves down the page", { steady: false }, !s.steady]]),
       one("Word count", [["Shown", { count: true }, s.count], ["Hidden", { count: false }, !s.count]]),
+      one("Spelling", [["As the paper says", { spell: "auto" }, s.spell === "auto"], ["British", { spell: "british" }, s.spell === "british"], ["American", { spell: "american" }, s.spell === "american"], ["Off", { spell: "off" }, s.spell === "off"]]),
       el("p", "l-end", button("act", () => this.shut(), "Done")));
   }
 }

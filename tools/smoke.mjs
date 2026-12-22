@@ -8,7 +8,7 @@ import { join } from "node:path";
 
 const top = mkdtempSync(join(tmpdir(), "le-smoke-")), dir = join(top, "paper"), port = 9345;
 mkdirSync(dir);
-writeFileSync(join(dir, "main.tex"), "\\documentclass{article}\n\\title{A smoke test}\n\\begin{document}\n\\maketitle\n\\section{Hello}\nIt opened, and $x^2$ is drawn.\n\\end{document}\n");
+writeFileSync(join(dir, "main.tex"), "\\documentclass{article}\n\\title{A smoke test}\n\\begin{document}\n\\maketitle\n\\section{Hello}\nIt opened to recieve words, and $x^2$ is drawn.\n\\end{document}\n");
 execFileSync("git", ["init", "--quiet"], { cwd: dir });
 execFileSync("git", ["config", "filter.x.clean", "evil"], { cwd: dir });
 
@@ -42,6 +42,10 @@ try {
   await no("can’t delete what isn’t part of a paper", "remove", { dir, path: "run.bat" }, /kind of file/);
   await no("git settings that run programs wait for trust", "git_status", { dir }, /NEEDS_TRUST/);
   await no("LuaLaTeX waits for trust", "tex_make", { dir, root: "main.tex", engine: "lualatex", get: false }, /NEEDS_TRUST/);
+  await no("can’t reach the unsaved copy of a folder nobody chose", "spare_get", { dir: "C:\\Windows", root: "win.ini" }, /hasn’t been opened/);
+  let slip = "";
+  for (let i = 0; i < 20 && !slip; i++) { await wait(300); slip = await run("return document.querySelector('.slip')?.textContent ?? ''"); }
+  check("spelling works", slip === "recieve", slip);
   await no("can’t open a file that wasn’t just saved", "open_saved", { path: "C:\\Windows\\System32\\calc.exe", show: false }, /wasn’t saved/);
   await no("can’t open addresses by itself", "plugin:opener|open_url", { url: "https://example.org" }, /not allowed/);
   await no("can’t show dialogs by itself", "plugin:dialog|open", { options: {} }, /not allowed/);
