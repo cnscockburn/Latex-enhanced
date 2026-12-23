@@ -55,7 +55,7 @@ try {
   let slip = "";
   for (let i = 0; i < 20 && !slip; i++) { await wait(300); slip = await run("return document.querySelector('.slip')?.textContent ?? ''"); }
   check("spelling works", slip === "recieve", slip);
-  await no("can’t open a file that wasn’t just saved", "open_saved", { path: "C:\\Windows\\System32\\calc.exe", show: false }, /wasn’t saved/);
+  await no("can’t open a file that wasn’t just saved", "open_saved", { path: "C:\\Windows\\System32\\calc.exe", show: false }, /didn’t save that file/);
   await no("can’t open addresses by itself", "plugin:opener|open_url", { url: "https://example.org" }, /not allowed/);
   await no("can’t show dialogs by itself", "plugin:dialog|open", { options: {} }, /not allowed/);
   check("other websites can’t be reached", await run("try { await fetch('https://example.org'); return false; } catch { return true; }"), null);

@@ -12,28 +12,28 @@
 
 \begin{abstract}
 %%example
-IEEE asks for a single paragraph of 150 to 250 words, without equations or references. State the problem, the approach, the main result and what it makes possible.
+This paper describes a controller for a linear system with a varying load. The controller minimises a weighted sum of tracking error and control effort. It was compared with a standard controller on a motor test bench. The mean tracking error fell from 0.82 to 0.31 degrees, and the peak error from 2.10 to 0.94 degrees. The calculation is short enough to run on a small microcontroller.
 %%end
 \end{abstract}
 
 \begin{IEEEkeywords}
 %%example
-Human factors, automation, simulation
+Linear systems, motor control, optimal control
 %%end
 \end{IEEEkeywords}
 
 \section{Introduction}
 
 %%example
-Set out the problem and what this paper adds. Reviewers look for the contribution on the first page, so state it clearly.
+Electric motors are often used with loads that change during operation. A controller tuned for one load may respond slowly, or overshoot, with another.
 
-Earlier work falls into two groups. The first assumes the system is known exactly; the second learns it from data, at some cost in certainty. Say which group yours belongs to, and what it does that the others cannot.
+Earlier work falls into two groups. The first assumes the system is known exactly; the second learns it from data, and needs a period of training. This paper uses a known model and treats the load as a disturbance.
 
 This paper makes three contributions:
 \begin{itemize}
-  \item a model simple enough to analyse by hand;
-  \item a controller that follows from it directly;
-  \item an experiment that compares it with common practice.
+  \item a linear model of the motor and its load;
+  \item a controller based on that model;
+  \item a comparison with a standard controller on a test bench.
 \end{itemize}
 
 The rest of the paper is organised as follows. Section~\ref{sec:method} describes the method and Section~\ref{sec:results} the results.
@@ -45,19 +45,19 @@ The system is described by
 \begin{equation}
   \dot{x}(t) = A x(t) + B u(t),
 \end{equation}
-where $x$ is the state and $u$ the input. Give every symbol a meaning the first time it appears. The input is chosen to minimise
+where $x$ is the state and $u$ the input. The input is chosen to minimise
 \begin{equation}
   J = \int_0^{\infty} \left( x^{\top} Q x + u^{\top} R u \right) dt ,
 \end{equation}
-where $Q$ and $R$ weigh error against effort.
+where $Q$ and $R$ are the weights on error and effort.
 
 \subsection{Procedure}
 
-Describe each step in the order it was carried out. State the equipment, the settings and the number of trials, so that another laboratory could repeat the work.
+The motor followed a sine wave at 0.5~Hz while the load was switched between two values every ten seconds. Each controller was tested in 20 trials of 60 seconds.
 
 \subsection{Measures}
 
-Say what was measured, how often, and in what units. If a measure is new, explain why the usual ones were not enough.
+The position of the shaft was recorded 1000 times a second. The tracking error is the difference, in degrees, between the measured and requested positions.
 
 \section{Results}
 \label{sec:results}
@@ -65,7 +65,7 @@ Say what was measured, how often, and in what units. If a measure is new, explai
 Table~\ref{tab:error} compares the error of the two controllers. The proposed design roughly halves the peak error, and settles sooner after a disturbance.
 
 \begin{table}[h]
-  \caption{Tracking error}
+  \caption{Tracking error in degrees}
   \label{tab:error}
   \centering
   \begin{tabular}{lcc}
@@ -78,17 +78,17 @@ Table~\ref{tab:error} compares the error of the two controllers. The proposed de
   \end{tabular}
 \end{table}
 
-The difference was largest when the load changed suddenly, which is where the baseline is known to struggle. At a steady load the two were hard to tell apart.
+The difference was largest when the load changed suddenly. At a steady load the two controllers performed similarly.
 
 \section{Discussion}
 
-Explain why the result came out as it did. Compare it with earlier findings, and say where they agree. Explain any result you did not expect.
+The proposed controller uses an estimate of the load, so it responds as soon as the load changes. The baseline responds only after an error has built up.
 
-State the limits of the work as well: the conditions that were not tried, the assumptions that might fail, and the cost of using the method in practice.
+Only two loads and one motor were tested. The model does not include friction at low speed, which may matter in other applications.
 
 \section{Conclusion}
 
-Summarise what was shown and the conditions it holds under, then suggest the next step.
+A controller based on a linear model reduced both the mean and the peak tracking error when the load changed. The next step is to test it with a wider range of loads.
 %%end
 
 \end{document}

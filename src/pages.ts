@@ -72,6 +72,8 @@ export class Pages {
     return !!this.good && this.count > 0;
   }
   /** A picture or something else beside the text has changed. */
+  /** What LaTeX had to say about the paper as it is now, or null if it hasn't been asked. */
+  get verdict(): Problem[] | null { return (this.good || this.problems.length) && !this.stale && !this.old_ && !this.busy ? this.problems : null; }
   aged() { this.old_ = true; if (this.open) void this.make(); }
   /** Another paper has been opened. */
   fresh() {

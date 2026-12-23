@@ -6,7 +6,8 @@ import { shortNames, yearOf } from "./bib";
 import { decode, encode } from "./bibtext";
 import { Chooser, fits, type Choice } from "./chooser";
 import { cleanDoi, learn, lookup, twin, type Work } from "./crossref";
-import { exact, insert, memos, model } from "./editor";
+import { exact, insert, model, notesIn } from "./editor";
+import { addNote } from "./notes";
 import { addRefs, asEntry, citeCommand, defineStatement, entrySource, has, keyFor, need, refSource, statements, targets, type Target } from "./elements";
 import { matching, targetList } from "./reflist";
 import { leads } from "./gather";
@@ -30,7 +31,7 @@ export interface Shop {
   newBib(): Promise<string | null>;
   say(t: string, bad?: boolean): void;
 }
-interface Thing { group: string; name: string; also: string; face: () => Node; hint?: string; inline?: boolean; args?: boolean; run: (args: string) => void }
+interface Thing { /** Offered only once something is typed. */ deep?: boolean; group: string; name: string; also: string; face: () => Node; hint?: string; inline?: boolean; args?: boolean; run: (args: string) => void }
 
 const draw = (d: string) => () => { const t = el("template"); t.innerHTML = `<svg viewBox="0 0 28 28" width="28" height="28" aria-hidden="true"><path d="${d}"/></svg>`; return t.content.firstChild!; };
 const face = (t: string, cls = "") => () => el("span", cls, t);
@@ -138,7 +139,7 @@ export class Adder {
     if (u.docChanged && this.menu) { this.menu.fill(q); if (!this.menu.count && /\s/.test(q)) this.close(false); else { this.box.classList.toggle("wide", !q); this.place(); this.tell(); } }
   }
   /** Says what else the marked choice takes, under the list. */
-  private hint() { const c = this.menu?.current; this.menu?.say((c && this.things().find((t) => t.name === c.name)?.hint) || "Type to search, or choose with the arrow keys"); }
+  private hint() { const c = this.menu?.current; this.menu?.say((c && this.things().find((t) => t.name === c.name)?.hint) || (this.slash && this.query() ? "Enter to add" : "Type to find these and more, such as a theorem, proof or code")); }
   /** What has been typed after the /, or null once it is no longer a request. */
   private query(): string | null {
     const st = this.view.state, s = st.selection.main, a = this.slash!.from;
@@ -157,11 +158,13 @@ export class Adder {
   }
   private matches(): Choice[] {
     const q = this.slash ? this.query() ?? "" : "", at = this.slash?.from ?? 0, mid = !!this.view.state.sliceDoc(this.view.state.doc.lineAt(at).from, at).trim();
+    // Laid out in rows of four: headings and lists, things on their own line, things within a sentence, the rest.
+    const ORDER = ["Section", "Subsection", "List", "Numbered list", "Equation", "Table", "Picture", "Graph", "Citation", "Cross-reference", "Footnote", "Maths", "Link", "Quotation", "Task", "Note"], place = (t: Thing) => (ORDER.indexOf(t.name) + 100) % 100;
     // In the middle of a sentence, what goes in sentences comes first.
-    const list = this.things().filter((t) => !this.slash?.inline || t.inline).sort((a, b) => (mid ? Number(!!b.inline) - Number(!!a.inline) : 0));
-    const row = (t: Thing, args: string): Choice => ({ group: q ? undefined : t.group, name: t.name, cls: "thing", run: () => { this.cut(); t.run(args); }, nodes: () => [el("span", "face", t.face()), el("span", "c-text", t.name)] });
+    const list = this.things().filter((t) => !this.slash?.inline || t.inline).sort((a, b) => (mid ? Number(!!b.inline) - Number(!!a.inline) : 0) || (q ? 0 : place(a) - place(b)));
+    const row = (t: Thing, args: string): Choice => ({ name: t.name, cls: "thing", run: () => { this.cut(); t.run(args); }, nodes: () => [el("span", "face", t.face()), el("span", "c-text", t.name)] });
     const w = q.toLowerCase(), terms = (t: Thing) => `${t.name} ${t.also}`.toLowerCase().split(" "), rank = (t: Thing) => (t.also.split(" ").includes(w) || t.name.toLowerCase() === w ? 0 : t.name.toLowerCase().startsWith(w) ? 1 : terms(t).some((x) => x.startsWith(w)) ? 2 : 3);
-    const hit = list.filter((t) => fits(q, `${t.name} ${t.also}`) && rank(t) < 3).sort((a, b) => (q ? rank(a) - rank(b) : 0));
+    const hit = list.filter((t) => (q || !t.deep) && fits(q, `${t.name} ${t.also}`) && rank(t) < 3).sort((a, b) => (q ? rank(a) - rank(b) : 0));
     if (hit.length || !/\s/.test(q)) return hit.map((t) => row(t, ""));
     const [first, ...rest] = q.split(/\s+/);
     return list.filter((t) => t.args && `${t.name} ${t.also}`.toLowerCase().split(" ").some((x) => x.startsWith(first.toLowerCase()))).sort((a, b) => Number(b.also.split(" ").includes(first.toLowerCase())) - Number(a.also.split(" ").includes(first.toLowerCase()))).slice(0, 1).map((t) => row(t, rest.join(" ")));
@@ -186,25 +189,26 @@ export class Adder {
     return [
       { group: W, name: "Section", also: "heading chapter h1", face: face("1", "big"), run: () => this.put("\\section{}", true, { caret: 9 }) },
       { group: W, name: "Subsection", also: "heading h2", face: face("1.1"), run: () => this.put("\\subsection{}", true, { caret: 12 }) },
-      { group: W, name: "Subsubsection", also: "heading h3", face: face("1.1.1", "small"), run: () => this.put("\\subsubsection{}", true, { caret: 15 }) },
+      { group: W, name: "Subsubsection", deep: true, also: "heading h3", face: face("1.1.1", "small"), run: () => this.put("\\subsubsection{}", true, { caret: 15 }) },
       { group: W, name: "List", also: "bullets bulleted itemize points", face: draw("M11 8h12M11 14h12M11 20h9M6 8h.01M6 14h.01M6 20h.01"), run: () => this.put("\\begin{itemize}\n  \\item \n\\end{itemize}", true, { caret: 24 }) },
       { group: W, name: "Numbered list", also: "enumerate steps", face: face("1. 2."), run: () => this.put("\\begin{enumerate}\n  \\item \n\\end{enumerate}", true, { caret: 26 }) },
       { group: W, name: "Quotation", also: "quote block", face: face("“", "big"), run: () => env("quote") },
-      { group: W, name: "Note to yourself", also: "comment reminder private remark", face: face("✎"), hint: "or type %%", run: () => this.note() },
-      { group: W, name: "Aim of this section", also: "purpose goal point plan", face: face("◎"), run: () => this.aim() },
+      { group: W, name: "Task", also: "todo to do comment reminder source check reword expand ask", face: face("☐"), hint: "or /task source", args: true, run: (a) => this.task(a) },
+      { group: W, name: "Note", also: "comment reminder private remark", face: face("✎"), hint: "or type %%", run: () => this.note() },
+      { group: W, name: "Aim of this section", deep: true, also: "purpose goal point plan", face: face("◎"), run: () => this.aim() },
       { group: S, name: "Equation", also: "maths math formula display align", face: face("∑", "big"), run: () => this.put("\\begin{equation}\n  x = y\n\\end{equation}", true) },
       { group: S, name: "Table", also: "grid cells tabular rows", face: draw("M5 6.5h18M5 11h18M5 21.5h18M5 16.2h18M12 11v10.5"), hint: "or /table 4 × 3", args: true, run: (a) => { const m = /(\d+)\s*(?:[x×*,]|by)?\s*(\d+)?/i.exec(a); if (!m) { this.pickSize(); return; } this.put(blankTable(Math.min(60, Number(m?.[1] ?? 4)), Math.max(1, Math.min(12, Number(m?.[2] ?? 3)))), true, { packages: ["booktabs"] }); } },
       { group: S, name: "Picture", also: "figure image photo png pdf includegraphics", face: draw("M5 6h18v16H5zM5 18l5.5-5 4.5 4.5 3-2.5 5 4M17.5 10.5h.01"), args: true, run: (a) => this.pickPicture(this.caret, "", (n) => this.figure([n]), a) },
       { group: S, name: "Graph", also: "plot chart figure pgfplots line data", face: draw("M6 5v17h17M9 18c4 0 5-9 13-10"), run: () => this.put(blankGraph, true, { packages: ["pgfplots"] }) },
-      { group: S, name: "Code", also: "verbatim listing program", face: face("{ }", "mono"), run: () => env("verbatim") },
+      { group: S, name: "Code", deep: true, also: "verbatim listing program", face: face("{ }", "mono"), run: () => env("verbatim") },
       { group: I, inline: true, name: "Citation", also: "cite reference bibliography source doi paper", face: face(d.numeric ? "[1]" : "(a)"), hint: "or /cite and a name", args: true, run: (a) => this.pickWorks(this.caret, [], (keys, bib) => { const c = keys.join(","); this.put(`${citeCommand(this.text(), this.doc)}{${c}}`, false, { extra: bib, open: !!bib.length }); }, a) },
-      { group: I, inline: true, name: "New reference", also: "add doi arxiv bibtex import paper source citation", face: face("+1"), hint: "DOI, link or title", run: () => this.addWorks(this.caret, "", true) },
+      { group: I, inline: true, name: "New reference", deep: true, also: "add doi arxiv bibtex import paper source citation", face: face("+1"), hint: "DOI, link or title", run: () => this.addWorks(this.caret, "", true) },
       { group: I, inline: true, name: "Cross-reference", also: "ref link figure table section equation see point", face: draw("M7 21V12a4 4 0 0 1 4-4h11M17.500 3.500 22 8l-4.500 4.500"), args: true, run: (a) => this.pickTarget(a) },
       { group: I, inline: true, name: "Maths", also: "inline math symbol formula", face: face("x²", "it"), run: () => this.put("$x$", false) },
       { group: I, inline: true, name: "Footnote", also: "note aside", face: () => el("span", "", "a", el("sup", "", "1")), run: () => { const p = this.view.state.selection.main.head, b = /[ ~]+$/.exec(this.view.state.sliceDoc(Math.max(0, p - 20), p))?.[0].length ?? 0; this.put("\\footnote{}", false, { back: b }); } },
       { group: I, inline: true, name: "Link", also: "url web address href hyperlink", face: draw("M12 16l4-4M10.500 12.500 8 15a3.900 3.900 0 0 0 5.500 5.500l2.500-2.500M17.500 15.500 20 13a3.900 3.900 0 0 0-5.500-5.500L12 10"), run: () => this.askLink() },
-      ...[...mine, ...usual].map(({ env: e, name }) => ({ group: T, name, also: "theorem statement", face: face(`${name.slice(0, 3)}.`, "it"), run: () => { const def = defineStatement(this.text(), this.doc, e, name); env(e, [def]); if (def) this.shop.say(`Added ${name.toLowerCase()} to the document setup`); } })),
-      { group: T, name: "Proof", also: "qed theorem statement", face: face("∎"), run: () => env("proof", [], ["amsthm"]) },
+      ...[...mine, ...usual].map(({ env: e, name }) => ({ group: T, name, deep: !mine.some((s) => s.env === e), also: "theorem statement", face: face(`${name.slice(0, 3)}.`, "it"), run: () => { const def = defineStatement(this.text(), this.doc, e, name); env(e, [def]); if (def) this.shop.say(`Added ${name.toLowerCase()} to the document setup`); } })),
+      { group: T, name: "Proof", deep: !mine.length, also: "qed theorem statement", face: face("∎"), run: () => env("proof", [], ["amsthm"]) },
     ];
   }
   /** Puts in a table that was copied elsewhere. False if it isn't one, or can't go here. */
@@ -349,10 +353,16 @@ export class Adder {
   }
   /** A line for yourself, kept in the file and never printed. */
   private note() { this.put("% NOTE: ", true, { caret: 8 }); }
+  /** Something to do about this paragraph. A kind can follow, as in “/task source”. */
+  private task(kind: string) {
+    const { state } = this.view, tag = /^\s*(source|check|expand|reword|ask)\b/i.exec(kind)?.[1].toLowerCase() ?? "", { change, caret } = addNote(state.doc.toString(), this.doc, state.selection.main.head, { kind: "todo", tag, text: tag ? kind.trim().slice(tag.length) : kind });
+    this.view.dispatch({ changes: change, selection: { anchor: caret }, scrollIntoView: true, userEvent: "input", annotations: exact.of(true) });
+    this.view.focus();
+  }
   /** What this section is for, on the line under its heading. */
   aim() {
-    const { state } = this.view, d = this.doc, r = regionAt(d, state.selection.main.head), h = d.wraps.find((w) => w.region === r && /^h[1-3]$/.test(w.style)), had = memos(state, d).find((m) => m.region === r && m.kind === "aim");
-    if (had) { this.view.dispatch({ selection: { anchor: had.to }, scrollIntoView: true }); this.view.focus(); return; }
+    const { state } = this.view, d = this.doc, r = regionAt(d, state.selection.main.head), h = d.wraps.find((w) => w.region === r && /^h[1-3]$/.test(w.style)), had = notesIn(state).find((m) => m.region === r && m.kind === "aim");
+    if (had) { this.view.dispatch({ selection: { anchor: had.close }, scrollIntoView: true }); this.view.focus(); return; }
     if (!h) { this.shop.say("Put the cursor in a section first"); return; }
     const at = state.doc.lineAt(h.to).to, text = "\n% AIM: ";
     this.view.dispatch({ changes: { from: at, insert: text }, selection: { anchor: at + text.length }, scrollIntoView: true, userEvent: "input", annotations: exact.of(true) });

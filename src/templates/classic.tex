@@ -18,14 +18,14 @@
 
 \begin{abstract}
 %%example
-State the problem, what you did, what you found and why it matters.
+We review the least squares estimate of a straight line and apply it to a small set of measurements. The fitted slope is 0.387, with a standard error of 0.012.
 %%end
 \end{abstract}
 
 \section{Introduction}
 
 %%example
-This is the standard LaTeX look: Latin Modern with wide margins. It suits preprints and papers in mathematics and physics.
+Fitting a line to measurements is one of the most common problems in statistics. The method of least squares was published by Legendre in 1805.
 
 Suppose we observe pairs $(x_i, y_i)$ for $i = 1, \dots, n$ and want the line that fits them best. The least squares estimate minimises
 \begin{equation}
@@ -37,7 +37,7 @@ and, when $X^{\top}X$ is invertible, has the closed form $\hat\beta = (X^{\top}X
 
 \subsection{Main result}
 
-Lead with the finding, then the evidence. Table~\ref{tab:results} gives the estimates.
+The method was applied to 40 measurements of length and temperature. Table~\ref{tab:results} gives the estimates.
 
 \begin{table}[h]
   \centering
@@ -55,7 +55,7 @@ Lead with the finding, then the evidence. Table~\ref{tab:results} gives the esti
 
 \section{Discussion}
 
-Say what the result changes, where it might not hold, and what should be tried next.
+The slope is estimated precisely over the range that was measured. The errors were assumed to have equal variance, and a weighted estimate would be more suitable if they did not.
 %%end
 
 \end{document}

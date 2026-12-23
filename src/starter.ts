@@ -39,7 +39,7 @@ export class Starter {
     b.ondblclick = () => this.title.focus();
     return b;
   }
-  private where() { this.said.className = "quiet"; this.said.textContent = this.folders() ? `Saved in a new folder called ${folderFor(this.title.value)}` : "Save it when you’re ready"; }
+  private where() { this.said.className = "quiet"; this.said.textContent = this.folders() ? `Saved in a new folder called ${folderFor(this.title.value)}` : "Not in a file until you save it"; }
   private tell() {
     const t = this.on, field = (name: string, i: HTMLInputElement) => el("label", "f lib-name", el("span", "", name), i);
     const pages = el("div", `proofs${t.pages.length > 1 ? " two" : ""}`, ...t.pages.map((p, n) => { const i = el("img"); i.src = p; i.alt = `${t.name}, ${n ? "inside page" : "first page"}`; return i; }));

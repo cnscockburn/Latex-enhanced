@@ -28,11 +28,16 @@ const words = (b: Uint8Array | null) => (b ? new TextDecoder().decode(b).replace
 const button = (cls: string, run: () => void, ...x: (Node | string)[]) => { const b = el("button", cls, ...x); b.type = "button"; b.onclick = run; return b; };
 const many = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
+/** An unchanged heading line, with its label. */
+const HEAD = /^\s*\\(?:chapter|(?:sub){0,2}section)\*?\{(?:[^{}\n]|\{[^{}\n]*\})*\}[ \t]*(?:\n?[ \t]*\\label\{[^}\n]*\})?[ \t]*\n/;
 /** One changed passage as it reads, with what went struck out and what came underlined. */
 export function drawPassage(p: Passage, path: string, text: string, doc: Doc): { code: boolean; nodes: (Node | string)[] } {
   // The abstract is prose, so its wrapping isn’t shown unless that is what changed.
   const plain = /\\(begin|end)\{abstract\}/, abstract = /\.tex$/i.test(path) && p.pieces.some((x) => plain.test(x.t)) && p.pieces.every((x) => !x.s || !plain.test(x.t));
   if (abstract) p = { ...p, pieces: p.pieces.map((x) => ({ ...x, t: x.t.replace(/\s*\\(begin|end)\{abstract\}\s*/g, "") })) };
+  // A heading straight above a paragraph is named over it, so the paragraph still reads as prose.
+  const top = p.pieces[0], head = top && !top.s && /\.tex$/i.test(path) ? HEAD.exec(top.t)?.[0].length ?? 0 : 0;
+  if (head) p = { at: p.at + head, pieces: [{ ...top, t: top.t.slice(head) }, ...p.pieces.slice(1)].filter((x) => x.t) };
   const all = p.pieces.map((x) => x.t).join(""), code = !/\.tex$/i.test(path) || CODE.test(all), nodes: (Node | string)[] = [];
   const draw = (x: Piece, first: boolean, last: boolean): Node | string => {
     // Long stretches that didn't change are cut short, keeping the words beside the change.

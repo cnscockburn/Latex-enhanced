@@ -8,7 +8,8 @@ import { Decoration, drawSelection, EditorView, keymap, WidgetType, type Command
 import { MARKS } from "./project";
 import { parse, regionAt, wrapAt, type Doc, type Hole, type Obj, type Span, type Wrap } from "./parse";
 import type { Change } from "./plot";
-import { drawObj, el, objName, spoken, tightenRoots } from "./render";
+import { drawnIn, outOf, readNotes, wording, type Note } from "./notes";
+import { drawObj, el, objName, richText, spoken, tightenRoots } from "./render";
 
 export interface Field extends Span { label: string }
 /** What the right column is showing. */
@@ -27,13 +28,12 @@ export const fromPanel = Annotation.define<boolean>();
 export const exact = Annotation.define<boolean>();
 /** A formula just started by typing, still holding its example. */
 export const example: { on: boolean; cancel(as: string): void } = { on: false, cancel: () => {} };
-/** Notes to yourself: comments that begin with one of these words. They are never printed. */
-const MEMO = /^%+[ \t]*(NOTE|TODO|AIM):[ \t]?/;
-const MEMOS: Record<string, string> = { NOTE: "Note", TODO: "To do", AIM: "Aim" };
-export interface Memo extends Wrap { kind: string; label: string }
-export function memos(state: EditorState, d: Doc): Memo[] {
-  return d.comments.flatMap((c) => { const m = MEMO.exec(state.sliceDoc(c.from, Math.min(c.to, c.from + 40))); return m ? [{ from: c.from, open: c.from + m[0].length, close: c.to, to: c.to, style: "plain" as const, region: regionAt(d, c.from), kind: m[1].toLowerCase(), label: MEMOS[m[1]] }] : []; });
-}
+/** Every task, note and suggested edit in the paper. */
+export const notesIn = (state: EditorState): Note[] => readNotes(state.doc.toString(), state.field(model).doc);
+/** The ones written as comments in the text, whose commands and hidden lines are protected. */
+const memos = (state: EditorState): Note[] => notesIn(state).filter((n) => !n.command && !n.inside);
+/** What the marks for notes do when they are used: tick a task, or show one in the list. */
+export const noteDesk: { tick(from: number): void; show(from: number): void } = { tick: () => {}, show: () => {} };
 const openKey = StateEffect.define<{ obj: Obj; key: string }>();
 const closeIt = StateEffect.define<null>();
 /** Moves the cursor without opening the column. */
@@ -61,6 +61,37 @@ class TextWidget extends WidgetType {
   eq(w: TextWidget) { return w.text === this.text && w.cls === this.cls; }
   toDOM() { return el("span", this.cls, this.text); }
   ignoreEvent() { return false; }
+}
+
+/** The name in front of a note, with a box to tick for a task. */
+class NoteTag extends WidgetType {
+  constructor(readonly n: Note) { super(); }
+  eq(w: NoteTag) { return w.n.text === this.n.text && w.n.label === this.n.label && w.n.done === this.n.done && w.n.by === this.n.by && w.n.kind === this.n.kind; }
+  toDOM(view: EditorView) {
+    const { n } = this, name = el("button", "n-name", n.by ? `${n.label}, ${n.by}` : n.label), out = el("span", `tag tag-${n.kind}`), at = () => { const p = view.posAtDOM(out); return notesIn(view.state).find((x) => x.from === p)?.from; };
+    name.type = "button"; name.tabIndex = -1; name.title = "Show in Tasks"; name.onclick = () => { const p = at(); if (p !== undefined) noteDesk.show(p); };
+    if (n.kind === "todo") { const b = el("button", "n-box"); b.type = "button"; b.tabIndex = -1; b.setAttribute("role", "checkbox"); b.setAttribute("aria-checked", String(n.done)); b.setAttribute("aria-label", `Done: ${n.text || n.label}`); b.onclick = () => { const p = at(); if (p !== undefined) noteDesk.tick(p); }; out.append(b); }
+    out.append(name);
+    return out;
+  }
+  ignoreEvent() { return true; }
+}
+/** New words of a suggested edit, beside the old ones. */
+class NewWords extends WidgetType {
+  constructor(readonly now: string, readonly n: Note, readonly d: Doc) { super(); }
+  eq(w: NewWords) { return w.now === this.now && w.n.now === this.n.now; }
+  toDOM(view: EditorView) {
+    const b = el("span", "edit-now", this.now.trim() ? richText(this.now.trim(), this.d) : "✕");
+    b.setAttribute("role", "button"); b.title = "Suggested edit. Click to accept or reject"; b.setAttribute("aria-label", this.now.trim() ? `Suggested instead: ${b.textContent}` : "Suggested: delete these words");
+    b.onclick = () => { const p = view.posAtDOM(b), n = notesIn(view.state).find((x) => drawnIn(x) && x.on!.from <= p && p <= x.on!.to && x.now === this.n.now); if (n) noteDesk.show(n.from); };
+    return b;
+  }
+  ignoreEvent() { return true; }
+}
+class Thread extends WidgetType {
+  constructor(readonly n: number) { super(); }
+  eq(w: Thread) { return w.n === this.n; }
+  toDOM() { return el("span", "n-more", `${this.n} ${this.n === 1 ? "reply" : "replies"}`); }
 }
 
 function sessionFor(o: Obj, d: Doc, text: (r: Span) => string, key?: string): Session | null {
@@ -132,17 +163,27 @@ function draw(lines: Text, d: Doc, session: Session | null): Pick<Model, "deco" 
   }
   for (const j of d.joins) { replace(j.from, j.to, new TextWidget(" ", "join")); covered.push(j); }
   for (const c of d.code) mark(c.from, c.to, "code");
-  for (const c of d.comments) {
-    const m = MEMO.exec(text.slice(c.from, c.to));
-    if (!m) { mark(c.from, c.to, "comment"); continue; }
-    replace(c.from, c.from + m[0].length, new TextWidget(MEMOS[m[1]], "tag"));
-    mark(c.from + m[0].length, c.to, "memo");
-    if (!text.slice(lines.lineAt(c.from).from, c.from).trim()) d.lines.push({ pos: lines.lineAt(c.from).from, cls: `memo-line memo-${m[1].toLowerCase()}` });
+  const notes = readNotes(text, d), dressed: typeof d.lines = [];
+  for (const n of notes) {
+    if (n.command || n.inside) continue;
+    const start = lines.lineAt(n.from).from;
+    if (n.on && !n.done && n.kind !== "edit") mark(n.on.from, n.on.to, "noted");
+    if (drawnIn(n) && start > 0) {
+      // An edit shows on the words themselves, so its own lines are out of sight.
+      for (const c of wording(text, n)) { mark(c.from, c.to, "edit-was"); all.push(Decoration.widget({ widget: new NewWords(c.insert, n, d), side: 1 }).range(c.to)); }
+      replace(start - 1, n.to); covered.push({ from: start - 1, to: n.to });
+      continue;
+    }
+    replace(n.from, n.open, new NoteTag(n));
+    mark(n.open, n.close, n.done ? "memo memo-done" : "memo");
+    if (n.to > n.close) { replace(n.close, n.to, n.replies.length ? new Thread(n.replies.length) : undefined); covered.push({ from: n.close, to: n.to }); }
+    if (n.own) dressed.push({ pos: start, cls: `memo-line memo-${n.kind}` });
   }
+  for (const c of d.comments) if (!notes.some((n) => n.from <= c.from && c.from <= n.to)) mark(c.from, c.to, "comment");
 
   covered.sort((a, b) => a.from - b.from);
   const extra = new Map<number, string>();
-  for (const l of d.lines) extra.set(l.pos, `${extra.get(l.pos) ?? ""} ${l.cls}`);
+  for (const l of [...d.lines, ...dressed]) extra.set(l.pos, `${extra.get(l.pos) ?? ""} ${l.cls}`);
   for (const g of d.gaps) extra.set(g, `${extra.get(g) ?? ""} gap`);
   let c = 0, reach = -1, r = 0;
   for (let n = d.bodyFrom ? lines.lineAt(d.bodyFrom).number : 1; n <= lines.lines; n++) {
@@ -322,7 +363,11 @@ const erase = (dir: 1 | -1): Command => (view) => {
   if (edge) { view.dispatch({ selection: { anchor: dir < 0 ? edge.close : edge.open } }); return erase(dir)(view); }
   const o = d.objs.find((x) => head === (dir < 0 ? x.to : x.from));
   if (o) return selectObj(view, o);
-  const memo = dir < 0 ? memos(state, d).find((m) => m.open === head) : undefined;
+  const list = memos(state), real = dir < 0 ? outOf(list, state.doc.toString(), head) : head;
+  // From the end of the lines hidden under a note, start at what can be seen.
+  if (real !== head) { view.dispatch({ selection: { anchor: real } }); return erase(dir)(view); }
+  if (dir > 0 && list.some((m) => m.to > m.close && head === m.close || drawnIn(m) && head === state.doc.lineAt(m.from).from - 1)) return true;
+  const memo = dir < 0 ? list.find((m) => m.open === head) : undefined;
   if (memo) {
     // Taking the label off would put a private note in the paper, so only an empty one goes.
     if (state.sliceDoc(memo.open, memo.to).trim()) return true;
@@ -356,9 +401,12 @@ const enter: Command = (view) => {
   if (selected(view)) { focusPanel(); return true; }
   const { from, to } = sel(view), line = state.doc.lineAt(from);
   if (d.lines.some((l) => l.pos === line.from && l.cls === "l-code")) return false;
-  // From inside a note, Enter goes on to the paper and leaves the note whole.
-  if (from === to && d.comments.some((c) => c.from < from && from <= c.to)) {
-    view.dispatch({ changes: { from: line.to, insert: "\n\n" }, selection: { anchor: line.to + 2 }, scrollIntoView: true, userEvent: "input", annotations: exact.of(true) });
+  // From inside a note, or the end of a paragraph with notes under it, Enter goes on to the paper and leaves them whole.
+  const under = line.number < state.doc.lines && !state.sliceDoc(from, line.to).trim() && line.text.trim() && memos(state).some((m) => state.doc.lineAt(m.from).number === line.number + 1);
+  if (from === to && (under || d.comments.some((c) => c.from < from && from <= c.to))) {
+    let end = line.to;
+    while (end < d.bodyTo) { const next = state.doc.lineAt(end + 1); if (!/^\s*%/.test(next.text)) break; end = next.to; }
+    view.dispatch({ changes: { from: end, insert: "\n\n" }, selection: { anchor: end + 2 }, scrollIntoView: true, userEvent: "input", annotations: exact.of(true) });
     return true;
   }
   const h = wrapAt(d, from, true);
@@ -433,7 +481,7 @@ const guard = EditorState.transactionFilter.of((tr) => {
     if (!text && from < line.from && state.sliceDoc(to, line.to).trim() && d.comments.some((c) => c.from < from && from <= c.to)) return { selection: { anchor: from }, scrollIntoView: true };
     // Cutting across a file's edge leaves the file in place.
     // Cutting through styled text: drop the words, keep both halves of the command.
-    const keep = [...d.wraps, ...d.files, ...d.tails, ...memos(state, d)].filter((w) => !(from <= w.from && w.to <= to)).flatMap((w) => [{ from: w.from, to: w.open }, { from: w.close, to: w.to }]).filter((k) => k.from < to && k.to > from).sort((a, b) => a.from - b.from);
+    const keep = [...d.wraps, ...d.files, ...d.tails, ...memos(state)].filter((w) => !(from <= w.from && w.to <= to)).flatMap((w) => [{ from: w.from, to: w.open }, { from: w.close, to: w.to }]).filter((k) => k.from < to && k.to > from).sort((a, b) => a.from - b.from);
     if (!keep.length) return tr;
     const cuts: { from: number; to: number; insert?: string }[] = [];
     let p = from;
@@ -443,7 +491,12 @@ const guard = EditorState.transactionFilter.of((tr) => {
     if (text) { const c = cuts.find((x) => x.from === at); if (c) c.insert = text; else cuts.push({ from: at, to: at, insert: text }); }
     return redo(cuts.sort((a, b) => a.from - b.from), at + text.length);
   }
-  if (!text || text.startsWith("\n")) return tr;
+  if (!text) return tr;
+  const out = outOf(memos(state), state.doc.toString(), from);
+  // A comment ends with its line, so words put in one stay on it.
+  const put = d.comments.some((c) => c.from < out && out <= c.to) ? text.replace(/\s*\n\s*/g, " ") : text;
+  if (out !== from || put !== text) return redo({ from: out, insert: put }, out + put.length);
+  if (text.startsWith("\n")) return tr;
   const block = d.objs.find((o) => o.block && (from === o.dFrom || from === o.dTo));
   if (block) return from === block.dTo ? redo({ from, insert: `\n${text}` }, from + 1 + text.length) : redo({ from, insert: `${text}\n` }, from + text.length);
   const line = state.doc.lineAt(from);

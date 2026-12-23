@@ -40,10 +40,10 @@ The app reopens your last paper, saves straight to disk, creates new papers, mak
 - Ctrl+S saves only the files you changed. If one was changed elsewhere in the meantime, you are asked first.
 - If the app or the computer stops before you save, opening the paper again shows the unsaved changes and offers to recover them. The copy is made every few seconds in the app’s own folder; your files change only when you save.
 - Ctrl+F finds words anywhere in the paper, in every file, as they are displayed: a phrase is found even with a command in the middle of it, and `50%` finds `50\%`. Results are grouped by section. Type a replacement to see each change before you make it, and untick any you don’t want; references start unticked, so other people’s titles stay as published. One undo reverses them all. "Search the code" searches the LaTeX instead. F3 goes to the next one.
-- Words that look wrong have a dotted line under them. Right-click one, or press F7 to go through them. It works out British or American from the paper (its `babel` setting, or how it already spells), or choose in "How it looks". Authors and titles in your `.bib` files count as right, and each paper has its own dictionary of added words. Everything is checked on your computer.
+- Words that look wrong have a dotted line under them. Right-click one, or press F7 to go through them. It works out British or American from the paper (its `babel` setting, or how it already spells), or choose in "Settings". Authors and titles in your `.bib` files count as right, and each paper has its own dictionary of added words. Everything is checked on your computer.
 - Ctrl+Enter (in the Windows app) shows the PDF preview beside your text, and updates it each time you save. Click a line in the preview to go to it in the text; the preview follows as you move through the text. "Full size" fills the window. LaTeX's working files are kept out of your paper's folder.
 - LaTeX's errors and warnings are listed under "issues" in plain words. Each missing label or reference is listed once, with every place that uses it. Click a place to go to it. The list opens by itself only for new mistakes. If a package is missing, you can install it from there with MiKTeX; nothing is downloaded until you click.
-- "Save the PDF" asks where to put it. "Send" packs the files a journal or arXiv asks for into one `.zip`: the LaTeX files, the pictures and styles they use, and the finished reference list, without your notes to yourself.
+- "Save the PDF" asks where to put it. "Send" packs the files a journal or arXiv asks for into one `.zip`: the LaTeX files, the pictures and styles they use, and the finished reference list, without your tasks and notes.
 - The top line counts the words in this section and in the whole paper. Click it for the parts, and to choose whether the abstract and the references count towards the total.
 - Type `/` at the start of a line or after a space to add something: a section, list, equation, table, picture, graph, citation, cross-reference, footnote, link, theorem and more. Keep typing to narrow the list, then press Enter. `/table 4x3`, `/cite bainbridge` and `/ref fig 3` skip the steps in between.
 - Each kind of element has its own input beside the text: a grid for tables, points (typed or pasted) or a formula for graphs, a symbol palette for equations, thumbnails for pictures. Click an element already in the paper to get the same input, and press Esc to go back. "Show as code" gives you the LaTeX.
@@ -52,9 +52,14 @@ The app reopens your last paper, saves straight to disk, creates new papers, mak
 - `# `, `## ` and `### ` make headings, `- ` and `1. ` lists, `> ` a quotation, `**bold**`, `*emphasis*` and `` `code` `` bold, emphasis and code. Tab on an empty point starts a list inside the list. Press Backspace straight after any of these to return to what you typed.
 - `$` opens the maths box, and a second `$` closes it and returns to the sentence. `x_` and `10^` open it too. If you meant a dollar sign, press Backspace.
 - `@` searches references, figures, tables, sections and equations in one list. Esc leaves a plain `@`.
-- `%%` writes a note to yourself, and `/aim` says what a section is for; the aim also shows in the outline. Both are LaTeX comments (`% NOTE:`, `% TODO:`, `% AIM:`), so they are never printed. Ctrl+K lists them.
+- `/task` adds something to do, `%%` writes a note to yourself, and `/aim` says what a section is for; the aim also shows in the outline. All of them are LaTeX comments, so they are never printed.
+- "Tasks" (Ctrl+Shift+L) lists everything left to do, by section or by kind: find a source, check, expand, reword, ask someone. Select some words first and the task is about them (Ctrl+Alt+M). Tick a task when it is done, reply to it, or click it to go to the words.
+- "Suggest an edit" (Ctrl+Alt+E) keeps a new wording beside the old one until you accept or reject it. Only the words that differ are changed.
+- "Editing flags" looks for gaps left to fill in, repeated words, claims with no reference, inconsistent spelling, undefined abbreviations, long sentences and longer wording than needed. It runs on your computer and writes nothing in the paper. Fix a flag, dismiss it, or add it to your tasks.
+- "Ready to submit?" puts every check in one list: tasks, edits, flags, comments that would print, the PDF, references, DOIs, spelling, pictures, your word limit, and names that would show in a blind review.
+- Comments made with `\todo`, the `changes` package or an author's own command such as `\jane{…}` appear in Tasks too, marked as printing. You can turn one into a task that doesn't print.
 - Rest the pointer on a citation, cross-reference or footnote to see what it refers to.
-- The line you are writing stays at a steady height once it is past the middle of the window. "How it looks", under the file name, has settings for that, for the theme, text size and contrast, for fading everything but the current paragraph or section, and for the word count.
+- The line you are writing stays at a steady height once it is past the middle of the window. "Settings", under the file name, has settings for that, for the theme, text size and contrast, for fading everything but the current paragraph or section, and for the word count.
 - Drop or paste a picture and write its caption. The file is named from the caption unless you type a name, and the file goes in the paper's folder, beside the others. Several at once make one figure, side by side. A file is never replaced.
 - "Pictures", under the file name, shows every picture in the folder: missing, in the paper, or not used. Rename one and every mention changes with it; the old file is removed when you save, unless another `.tex` file still uses it. You can also swap one for another. If a script makes a figure again, the new one appears within a few seconds.
 - "Add reference", above the reference list, takes DOIs, links, arXiv numbers, BibTeX or a title, several at a time, and shows each one before it goes in. References you already have are marked. Paste any of these but a title into a sentence to add and cite it in one go, or press Esc to leave what you pasted. Only the number or title is sent, to Crossref or DataCite, and only when you press Enter.
@@ -70,6 +75,25 @@ The app reopens your last paper, saves straight to disk, creates new papers, mak
 - Pull and Push share the paper, using the git already on your computer and its sign-in. If you and someone else changed the same words, both versions are shown side by side as prose: keep yours, take theirs, use both changes together where they fit, or write your own. Nothing changes until you merge. Once you have pulled or pushed a paper from the app, it looks every ten minutes for new commits and shows the number beside the file name. It never pulls by itself, never forces a push and never discards changes.
 - Ctrl+K opens a short list of likely commands. Type to find any command, section, file or setting.
 - Ctrl+O opens a single file, Ctrl+B is bold, Ctrl+I is italic.
+
+## Tasks and suggested edits in the file
+
+Tasks and edits are ordinary comments directly under the paragraph they are about, so they travel with the paper and any editor, script or assistant can add them:
+
+```latex
+The period is nearly constant, in order to keep time.
+% TODO(Ana) [source]: Who first measured this?
+%   | nearly constant
+%   >(Ben) Try Huygens, 1673.
+% EDIT: Shorter
+%   - in order to
+%   + to
+```
+
+- The name in round brackets is optional. The kind in square brackets is `source`, `check`, `expand`, `reword`, `ask` or a word of your own. `[x]` marks a task as done.
+- `|` quotes the words the task is about, and `>` is a reply.
+- In an edit, `-` is the wording now and `+` the wording suggested. Leave out what follows `+` to suggest deleting the words. If the words have changed since, the edit can't be accepted by mistake.
+- `FIXME` and `XXX` are read as tasks.
 
 ## Papers from other people
 
