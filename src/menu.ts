@@ -48,7 +48,7 @@ export class PaperMenu extends Sheet {
 
 export interface Looks { theme: string; size: number; fade: boolean; contrast: boolean; para: boolean; steady: boolean; count: boolean; abstract: boolean; refs: boolean; spell: Speech }
 export class LookSheet extends Sheet {
-  constructor(back: () => void, private get: () => Looks, private set: (s: Partial<Looks>) => void) { super("look", "How it looks", back); }
+  constructor(back: () => void, private get: () => Looks, private set: (s: Partial<Looks>) => void) { super("look", "Settings", back); }
   show(from: HTMLElement | null) { if (this.box.open) return; this.draw(); this.hang(from); this.box.querySelector<HTMLElement>("[aria-checked=true]")?.focus(); }
   private draw() {
     const s = this.get(), put = (x: Partial<Looks>, name: string) => { this.set(x); this.draw(); this.box.querySelector<HTMLElement>(`[data-k="${CSS.escape(name)}"]`)?.focus(); };
@@ -59,7 +59,7 @@ export class LookSheet extends Sheet {
       g.setAttribute("role", "radiogroup"); g.setAttribute("aria-label", label); return el("div", "l-row", el("span", "", label), g);
     };
     const size = el("input"); size.type = "range"; size.min = "15"; size.max = "28"; size.value = String(s.size); size.setAttribute("aria-label", "Text size"); size.oninput = () => this.set({ size: Number(size.value) });
-    this.box.replaceChildren(el("h2", "", "How it looks"),
+    this.box.replaceChildren(el("h2", "", "Settings"),
       one("Colours", [["Light", { theme: "light" }, s.theme === "light"], ["Dark", { theme: "dark" }, s.theme === "dark"], ["Match system", { theme: "auto" }, s.theme === "auto"]]),
       one("Contrast", [["Standard", { contrast: false }, !s.contrast], ["High", { contrast: true }, s.contrast]]),
       el("div", "l-row", el("span", "", "Text size"), el("div", "l-size", el("span", "l-a", "A"), size, el("span", "l-a big", "A"))),
@@ -85,7 +85,7 @@ export class SendSheet extends Sheet {
     })(), "Save the files…");
     this.box.replaceChildren(el("h2", "", "Send it to a journal"), el("p", "", "Journals and arXiv ask for the files behind the paper. This packs the files your paper uses into one .zip:"), el("ul", "", ...p.has.map((t) => el("li", "", t))),
       ...(p.warn.length ? [el("p", "s-warn", "Check before you send:"), el("ul", "s-warn", ...p.warn.map((t) => el("li", "", t)))] : []),
-      ...(p.notes ? [el("label", "check", drop, `Leave out your ${p.notes === 1 ? "note" : `${p.notes} notes`} to yourself`)] : []), said, el("div", "ask-do", go, button("act", () => this.shut(), "Close")));
+      ...(p.notes ? [el("label", "check", drop, `Leave out ${p.notes === 1 ? "the task or note" : `the ${p.notes} tasks and notes`} kept in the paper`)] : []), said, el("div", "ask-do", go, button("act", () => this.shut(), "Close")));
     this.hang(null); go.focus();
   }
 }

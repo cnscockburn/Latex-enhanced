@@ -13,7 +13,7 @@ A LaTeX editor whose main goal is to be beautiful to read and a pleasure to writ
 - `npm run previews`: makes the template pictures again from their printed pages. Needs LaTeX with the packages they use.
 - `npm run app`: the Windows app, on port 5174. `npm run app:build` makes the installer.
 - `cd src-tauri; cargo test`: tests for files, git, LaTeX and trust. `cargo clippy --all-targets -- -D warnings` must pass too.
-- `node tools/smoke.mjs <exe>`: opens the finished app and tries attacks from inside the page. It adds a test paper to the recent ones.
+- `node tools/smoke.mjs <exe>`: opens the finished app and tries attacks from inside the page. It adds a test paper to the recent ones. It looks for the wording of some errors in `src-tauri/src`, so change both together; it only runs on `main`, or with `[installer]` in the commit message.
 - The version is only in `package.json`. `npm version` tags it, and pushing the tag drafts a release (`.github/workflows/`). `[installer]` in a commit message builds and tries the installer on a branch.
 
 ## How it works
@@ -31,7 +31,8 @@ A LaTeX editor whose main goal is to be beautiful to read and a pleasure to writ
 - `src/words.ts` decides whether a word is right (pure), `src/speller.ts` runs it in a worker with both dictionaries, `src/spell.ts` draws the underlines and the menu. A false alarm is worse than a missed slip: add to `KNOWN` or `FRONT` there, with a test. Added words are kept by the app, one list for each paper.
 - `src/spare.ts` keeps a copy of unsaved work and offers it back. `keeper` in `src/main.ts` must be told when work is saved or thrown away, or an old copy is offered next time. `src-tauri/src/spare.rs` stores it; the page never names a file there, and a lock stops two windows sharing one copy.
 - `src/typing.ts` turns ordinary typing into LaTeX. `typed()` is pure: it says what one character becomes, and must return null wherever `inWords` is false (maths, code, comments, command settings). Anything that rewrites what was typed is `shape`, so Backspace can take it back. Changes that are already worked out in full carry the `exact` annotation, which `guard` leaves alone.
-- Notes to yourself are comments starting `NOTE:`, `TODO:` or `AIM:`; `memos()` in `src/editor.ts` finds them. No edit may join paper text onto a comment, or turn a note into paper text.
+- Tasks, suggested edits, notes and aims are comments under their paragraph (`TODO:`, `EDIT:`, `NOTE:`, `AIM:`, with `%   |`, `-`, `+` and `>` lines beneath). README.md gives the format, which other tools may write, so don't change it lightly. `src/notes.ts` reads and changes them (pure), along with `\todo`, the `changes` package and authors' own comment commands; `notesIn()` in `src/editor.ts` is the one way to get them. No edit may join paper text onto a comment, or turn a note into paper text, and adding one must never change what is printed.
+- `src/tasks.ts` is the box with Tasks, Editing flags and Ready to submit? `src/flags.ts` finds the flags and `src/ready.ts` works out the checks (both pure). A flag is never written in the paper unless the person adds it, and a false alarm is worse than a missed one. Dismissed flags, the word limit and blind review are kept by the app for each paper.
 - `src/peek.ts` shows what a citation, cross-reference or footnote points at on hover.
 - `src/forms.ts` has the input for each kind of element, `src/piece.ts` the small editor inside them, `src/symbols.ts` the maths palette. A form is a view of the element's source: it reads `host.src()` and hands back the whole source changed, and the panel applies the smallest difference. If a form cannot read a source faithfully, the panel shows code instead.
 - `src/elements.ts` works out packages, labels, reference targets and new `.bib` entries. Anything an insertion needs elsewhere goes in the same transaction, so one undo removes it. `src/grid.ts` reads and edits tables, `src/tableform.ts` is the table input, `src/points.ts` a graph's points, and `src/paste.ts` reads a pasted table (spreadsheet, web, Word, Markdown, CSV, LaTeX).
@@ -44,7 +45,7 @@ A LaTeX editor whose main goal is to be beautiful to read and a pleasure to writ
 - `src-tauri/src/trust.rs` decides what a folder may run. Every git command goes through `safe()`, and LuaLaTeX and biber wait for trust. Without it they answer `NEEDS_TRUST`, and the page offers the dialog. Never let the page grant trust itself. `SECURITY.md` records what was tried; add to it when that changes.
 - `src/pages.ts` is the PDF preview, `src/texlog.ts` turns LaTeX's log into plain sentences, `src/synctex.ts` links the page with the text, and `src/bundle.ts` packs the files for a journal. `whereIs`, `startOf` and `carry` in `src/project.ts` turn a place in the joined text into a file and line, and back.
 - `countWords` in `src/survey.ts` counts the paper by part. What the total takes in is a setting (`abstract`, `refs`).
-- `src/menu.ts` has the paper's menu, the word count, "How it looks" and the sheet for sending. Ctrl+K opens on a short list; give anything new `deep: true` unless it is a likely next step.
+- `src/menu.ts` has the paper's menu, the word count, Settings and the sheet for sending. Ctrl+K opens on a short list; give anything new `deep: true` unless it is a likely next step.
 - `src/versions.ts` is the Changes view, `src/diff.ts` compares texts in whole words, `src/git.ts` has the types, turns git's errors into plain sentences, and suggests commit messages. `src/trace.ts` follows a passage back (Passage history) through versions and files, and `src/clash.ts` joins two people's changes by paragraph, then by word (both pure).
 - Milestones are git tags under `milestone/`. `refs/latex-enhanced/milestone/` records which of them others have, and only the rest can have their name taken off. `newsOf()` in `src/main.ts` looks for others' work, only once the person has pulled or pushed that paper here.
 - `src/editor.ts` holds the `model` state field: the parsed document, plus the `session` shown in the right column.
@@ -55,8 +56,8 @@ A LaTeX editor whose main goal is to be beautiful to read and a pleasure to writ
 ## The words
 
 - Everything the app says has one voice: plain British English that names the action and what it acts on ("Restore this version", "Remove from paper"). Use the ordinary word, not a figure of speech or a maxim. The app never says "I", and nothing in it waits, wants or knows.
-- One name for each thing: PDF preview, Structure, Changes, Passage history, milestone, document setup, dictionary, references (not works). Remove (from the paper), delete (a row or column), restore (an earlier version), recover (unsaved work), merge (two people's changes).
-- An error says what happened, then what to do. Example text in templates follows the same rules, and gives advice someone would use.
+- One name for each thing: task, suggested edit, editing flag, note, PDF preview, Structure, Changes, Passage history, milestone, document setup, dictionary, references (not works). Remove (from the paper), delete (a row or column), restore (an earlier version), recover (unsaved work), merge (two people's changes).
+- An error says what happened, then what to do. Example text in templates is a short, ordinary example of that kind of document. It never gives advice about writing. No maxims anywhere: no neat contrasts, no “do X, not Y”, no sentence that could go on a poster.
 
 ## Watch out
 

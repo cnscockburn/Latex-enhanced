@@ -11,7 +11,7 @@ describe("reading a document", () => {
   const d = parse(sample);
   it("finds the whole outline with LaTeX's numbering", () => {
     expect(d.regions.slice(1).map((r) => `${r.num} ${r.title}`)).toEqual([
-      "1 Introduction", "2 The exact period", "2.1 From energy to angular speed", "2.2 The period as an integral", "2.2.1 Small amplitudes", "3 How quickly it fails"]);
+      "1 Introduction", "2 The exact period", "2.1 From energy to angular speed", "2.2 The period as an integral", "2.2.1 Small amplitudes", "3 Error at larger amplitudes"]);
     expect(d.regions[5].path.filter((p) => p).map((p) => d.regions[p].num)).toEqual(["2", "2.2", "2.2.1"]);
   });
   it("numbers equations, tables and figures and resolves labels", () => {
