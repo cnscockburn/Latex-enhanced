@@ -5,7 +5,7 @@ import { listen } from "@tauri-apps/api/event";
 import type { Place } from "./file";
 import type { Made, Press } from "./pages";
 import { ELSEWHERE, type Shelf } from "./spare";
-import type { Changed, Git, Status, Version } from "./git";
+import type { Changed, Clash, Git, Milestone, Status, Version } from "./git";
 
 export const inApp = isTauri();
 /** Commands fail with a plain sentence, not an Error. */
@@ -15,9 +15,11 @@ const send = <T>(cmd: string, dir: string, path: string, b: Uint8Array<ArrayBuff
 
 const versions = (dir: string): Git => ({
   status: () => ask<Status | null>("git_status", { dir }), log: () => ask<Version[]>("git_log", { dir }), version: (rev) => ask<Changed[]>("git_version", { dir, rev }),
+  past: (path) => ask<Version[]>("git_past", { dir, path }), between: (from, to) => ask<Changed[]>("git_between", { dir, from, to }),
+  milestones: () => ask<Milestone[]>("git_milestones", { dir }), mark: (rev, name) => ask("git_mark", { dir, rev, name }), unmark: (key) => ask("git_unmark", { dir, key }),
   blob: async (rev, path) => bytes(await ask<ArrayBuffer>("git_blob", { dir, rev, path })),
   commit: (paths, message) => ask("git_commit", { dir, paths, message }), init: () => ask("git_init", { dir }), identity: (name, email) => ask("git_identity", { dir, name, email }), setRemote: (url) => ask("git_remote", { dir, url }),
-  fetch: () => ask("git_fetch", { dir }), merge: () => ask<string[]>("git_merge", { dir }), push: () => ask("git_push", { dir }), trust: () => ask<boolean>("trust", { dir }),
+  fetch: (alone = false) => ask("git_fetch", { dir, alone }), merge: () => ask<Clash | null>("git_merge", { dir }), join: (c, choices) => ask("git_join", { dir, ours: c.ours, theirs: c.theirs, choices }), push: () => ask("git_push", { dir }), trust: () => ask<boolean>("trust", { dir }),
 });
 let heard: (t: string) => void = () => {};
 if (inApp) void listen<string>("press", (e) => heard(e.payload));

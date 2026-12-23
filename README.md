@@ -65,8 +65,9 @@ The app opens the paper you had open last, saves without asking the browser's pe
 - Arrange the paper on the map. Drag a part by its handle (or Alt with an arrow key) to move it, drag in a new section or an unused file from the bar at the bottom, or drop a `.tex` file from your desktop. A section of the main file can be given its own file, and a file can be taken out of the paper without deleting it. New files are written when you save. Ctrl+Z undoes each step.
 - `/ref` and clicking a cross-reference open a small map of the paper with a line from where you are to what you're pointing at.
 - Tables: pick a size or paste a table from a spreadsheet, Word, a web page, Markdown, CSV or LaTeX, into the picker, a cell or straight into the text (Ctrl+Shift+V pastes only the words). Drag the handles to move rows and columns, click an edge to add one, and drag over cells to copy or clear them together.
-- "Changes" (Ctrl+Shift+G, in the Windows app) shows what you have changed since the last commit, as edited prose. Say what you did and commit it; the paper's own files are ticked, and other files in the folder are left for you to choose. Click an earlier version to see what it changed, or bring the paper back to it as an edit you can undo.
-- Pull and Push share the paper, using the git already on your computer and its sign-in. If you and someone else changed the same lines, nothing is brought in and your work stays as it was: join the two in a git program for now. The app never forces a push, and never throws changes away.
+- "Changes" (Ctrl+Shift+G, in the Windows app) shows what you have changed since the last commit, as edited prose. A message is suggested from the sections you changed; keep it or write your own, and commit; the paper's own files are ticked, and other files in the folder are left for you to choose. Click an earlier version to see what it changed, or bring the paper back to it as an edit you can undo. "Name this version" makes a milestone, such as "Submitted to journal", and "Compared with" shows everything that changed between any two versions. Milestones are ordinary git tags, and are pushed with the paper.
+- "How this passage changed" (Ctrl+Shift+H, in the Windows app) shows every wording the paragraph you are in, or the ones you selected, has had, even if it moved between files. Any of them can be brought back.
+- Pull and Push share the paper, using the git already on your computer and its sign-in. If you and someone else changed the same words, both versions are shown side by side as prose: keep yours, take theirs, use both changes together where they fit, or write your own. Nothing changes until you join them. Once you have pulled or pushed a paper from the app, it looks every ten minutes for anything new and says so beside the file name. It never pulls by itself. The app never forces a push, and never throws changes away.
 - Ctrl+K opens on what you are likely to want next. Type to find any command, section, file or setting.
 - Ctrl+O opens a single file, Ctrl+B is bold, Ctrl+I is italic.
 
@@ -82,4 +83,4 @@ Some papers can run programs on your computer: through git settings they arrive 
 
 ## Not there yet
 
-Settling clashes between two people’s changes. LaTeX the editor does not know is shown as code.
+A marked-up PDF of what changed between two versions. LaTeX the editor does not know is shown as code.

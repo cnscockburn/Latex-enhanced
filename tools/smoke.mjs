@@ -48,6 +48,8 @@ try {
   await no("can’t reach git’s own files", "read", { dir, path: ".git/config" }, /outside/);
   await no("can’t delete what isn’t part of a paper", "remove", { dir, path: "run.bat" }, /kind of file/);
   await no("git settings that run programs wait for trust", "git_status", { dir }, /NEEDS_TRUST/);
+  await no("settling a clash waits for trust", "git_join", { dir, ours: "0123abc", theirs: "0123abc", choices: [{ path: "../secret.txt", text: "x", theirs: false }] }, /NEEDS_TRUST/);
+  await no("looking for news by itself waits for trust", "git_fetch", { dir, alone: true }, /NEEDS_TRUST/);
   await no("LuaLaTeX waits for trust", "tex_make", { dir, root: "main.tex", engine: "lualatex", get: false }, /NEEDS_TRUST/);
   await no("can’t reach the unsaved copy of a folder nobody chose", "spare_get", { dir: "C:\\Windows", root: "win.ini" }, /hasn’t been opened/);
   let slip = "";

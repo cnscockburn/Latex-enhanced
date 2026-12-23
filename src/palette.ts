@@ -38,7 +38,7 @@ export class Palette {
     if (this.box.open) return;
     this.items = items; this.anchor = anchor;
     this.input.value = ""; this.input.placeholder = label;
-    this.input.setAttribute("aria-label", label); this.list.setAttribute("aria-label", label);
+    this.input.setAttribute("aria-label", label); this.list.setAttribute("aria-label", label); this.box.setAttribute("aria-label", label);
     this.box.classList.toggle("hung", !!anchor);
     if (anchor) {
       const r = anchor.getBoundingClientRect(), w = Math.min(460, innerWidth - 24);

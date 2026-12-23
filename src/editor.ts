@@ -8,7 +8,7 @@ import { Decoration, drawSelection, EditorView, keymap, WidgetType, type Command
 import { MARKS } from "./project";
 import { parse, regionAt, wrapAt, type Doc, type Hole, type Obj, type Span, type Wrap } from "./parse";
 import type { Change } from "./plot";
-import { drawObj, el, objName, tightenRoots } from "./render";
+import { drawObj, el, objName, spoken, tightenRoots } from "./render";
 
 export interface Field extends Span { label: string }
 /** What the right column is showing. */
@@ -269,8 +269,8 @@ const mouse = EditorView.domEventHandlers({
 
 const sel = (view: EditorView) => view.state.selection.main;
 const selected = (view: EditorView): Obj | undefined => { const { from, to } = sel(view); return view.state.field(model).doc.objs.find((o) => o.from === from && o.to === to); };
-const announce = (o: Obj) => EditorView.announce.of(`${objName(o)}. Press Enter to edit.`);
-const selectObj = (view: EditorView, o: Obj) => { view.dispatch({ selection: { anchor: o.from, head: o.to }, effects: announce(o), scrollIntoView: true, userEvent: "select" }); return true; };
+const announce = (view: EditorView, o: Obj) => EditorView.announce.of(`${spoken(o, view.state.sliceDoc(o.from, o.to))}. Press Enter to edit.`);
+const selectObj = (view: EditorView, o: Obj) => { view.dispatch({ selection: { anchor: o.from, head: o.to }, effects: announce(view, o), scrollIntoView: true, userEvent: "select" }); return true; };
 
 const isGap = (view: EditorView, pos: number) => { const p = view.state.doc.lineAt(pos).from; return view.state.field(model).doc.gaps.includes(p); };
 function past(view: EditorView, o: Obj, dir: 1 | -1): number {

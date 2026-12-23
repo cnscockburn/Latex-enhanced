@@ -38,6 +38,7 @@ Tried, and already safe: leaving the paper's folder by `..`, links, short names 
 - The page can change any existing file in an open folder, whatever its kind.
 - A paper built to do so (tens of thousands of unclosed brackets) can make typing slow.
 - Work you haven't saved is copied, unencrypted, to `%LOCALAPPDATA%\io.github.cnscockburn.latex-enhanced\unsaved` until you save it or throw it away. The page can only reach the copy for a folder you have opened, and never names the file.
+- Once you have pulled or pushed a paper from the app, it asks that paper's own repository for news every ten minutes, and when you return to the window. It goes only to an ordinary `https` or `ssh` address, never opens a sign-in window, and never does it for a paper you haven't shared from the app yourself.
 - The installer isn't signed, so Windows can't tell people who made it. Compare it with `SHA256SUMS.txt` from the release.
 
 ## Kept up by
