@@ -99,7 +99,7 @@ function changed(): [string, string][] {
 }
 async function leave(): Promise<boolean> {
   if (!dirty) return true;
-  const a = await ask(`Save ${paper.root.split("/").pop()} first?`, "It has changes that aren’t saved yet.", [["save", "Save"], ["lose", "Don’t save"], ["stay", "Go back"]]);
+  const a = await ask(`Save ${paper.root.split("/").pop()} first?`, "It has changes that aren’t saved yet.", [["save", "Save"], ["lose", "Don’t save"], ["stay", "Cancel"]]);
   if (a === "save") { await saveFile(); return !dirty; }
   if (a !== "lose") return false;
   // Let the copy go too. If you then stay here after all, a new one is made.
@@ -108,7 +108,7 @@ async function leave(): Promise<boolean> {
 }
 
 // --- in case it stops before you save ---
-const keeper = new Keeper(() => (dirty ? changed().map(([path, now]) => ({ path, now, was: paper.parts.get(path)?.text ?? null })) : []), (e) => say(`No safety copy is being kept: ${e.message}`, true));
+const keeper = new Keeper(() => (dirty ? changed().map(([path, now]) => ({ path, now, was: paper.parts.get(path)?.text ?? null })) : []), (e) => say(`Couldn’t keep a recovery copy: ${e.message}`, true));
 const shelfOf = (p: Open) => (inApp ? appShelf(p.place?.path ?? "", p.root) : browserShelf(p.place ? idOf(p.place, p.root) : p.root));
 addEventListener("visibilitychange", () => { if (document.hidden && dirty) keeper.now(); });
 /** Offers work left unsaved the last time this paper was open. */
@@ -126,7 +126,7 @@ async function recover() {
   const mine = new Map(files.map((f) => [f.path, new TextEncoder().encode(f.now)])), root = mine.get(at.root) ?? encode(at.parts.get(at.root)!.text, plain);
   const p = await assemble(at.root, root, { read: async (q) => mine.get(q) ?? (await at.place?.read(q)) ?? null });
   for (const f of files) if (!p.parts.has(f.path) && at.parts.has(f.path)) at.gone.set(f.path, f.now);
-  if (await become(p, at)) say("It’s back. Save to keep it; Undo takes it away.");
+  if (await become(p, at)) say("Recovered. Save to keep it, or undo to remove it.");
 }
 /** Makes the paper on screen read like another version of it, as one step that can be undone. False if it already does. */
 async function become(p: { doc: string; parts: Map<string, Part> }, at: Open): Promise<boolean> {
@@ -167,7 +167,7 @@ async function load(root: string, bytes: Uint8Array, place: Place | null, handle
   refresh(true); tally();
   if (place) void Promise.resolve(remember(place, root)).catch(() => {});
   drawn = true; dressUp(); pages.fresh(); looked = 0; void newsOf(true);
-  keeper.use(shelfOf(paper)); void recover().catch((e) => say(`The copy from last time couldn’t be read: ${(e as Error).message}`, true));
+  keeper.use(shelfOf(paper)); void recover().catch((e) => say(`The recovery copy couldn’t be read: ${(e as Error).message}`, true));
 }
 /** Reads the paper from disk again, without losing your place in it. */
 async function reload() {
@@ -182,7 +182,7 @@ async function catchUp() {
   if (dirty || !at.place || at.renames.length || versions.open) return;
   for (const p of at.parts.keys()) if (await at.place.stale(p)) {
     if (paper !== at || view.state.doc !== doc) return;
-    await reload(); say(`${p.split("/").pop()} changed on disk, so it was read again`); return;
+    await reload(); say(`${p.split("/").pop()} changed on disk and was reloaded`); return;
   }
 }
 const attempt = (f: () => Promise<void>) => f().catch((e) => say((e as Error).message, true));
@@ -249,7 +249,7 @@ async function saveFile(as = false) {
     } else {
       const place = paper.place, stale: string[] = [];
       for (const [p] of list) if (await place.stale(p)) stale.push(p);
-      if (stale.length && (await ask("Replace the newer version?", `${stale.join(", ")} changed outside this editor since you opened it. Saving puts your version in its place.`, [["stop", "Don’t save"], ["mine", "Use mine"]])) !== "mine") return;
+      if (stale.length && (await ask("Replace the newer version?", `${stale.join(", ")} changed outside this editor since you opened it. Saving puts your version in its place.`, [["stop", "Don’t save"], ["mine", "Replace"]])) !== "mine") return;
       for (const [p, text] of list) {
         const b = encode(text, format(p));
         if (!place.write) download(b, p);
@@ -302,7 +302,7 @@ function tally() {
   const t = counts(), at = t.sections.at(-1), num = (x: number) => x.toLocaleString("en-GB"), part = (name: string, n: number) => el("span", "", `${name} `, el("b", "", num(n)));
   countEl.hidden = !settings.count;
   countEl.replaceChildren(...(at ? [part("Section", at.n)] : []), part("Paper", t.total));
-  countEl.setAttribute("aria-label", `Word count. ${at ? `This section ${num(at.n)}, ` : ""}whole paper ${num(t.total)}`); countEl.title = "Words. Click to choose what counts";
+  countEl.setAttribute("aria-label", `Word count. ${at ? `This section ${num(at.n)}, ` : ""}whole paper ${num(t.total)}`); countEl.title = "Word count. Click to choose what’s included.";
 }
 const count = () => { if (!counting) counting = window.setTimeout(tally, 350); };
 const all = [EditorView.domEventHandlers({ contextmenu: (e, v) => openAt(v, e) }), spelling, adding, typing(() => adder.mention()), paragraph, found, extensions(), EditorView.updateListener.of((u) => {
@@ -374,7 +374,7 @@ function placeName(path: string, line: number): string {
 }
 const canPress = () => {
   if (inApp || paper.place?.press) return true;
-  say("Printed pages need the Windows app, which uses the LaTeX on your computer", true); return false;
+  say("The PDF preview needs the Windows app, which uses the LaTeX installed on your computer", true); return false;
 };
 function showPages() { if (canPress()) { pages.toggle(dirty); if (!pages.open) view.focus(); } }
 /** What to call a file made from this paper. */
@@ -387,7 +387,7 @@ function saidSaved(path: string) {
 }
 async function savePdf() {
   if (!canPress()) return;
-  if (!pages.open) say("Making the pages");
+  if (!pages.open) say("Making the PDF");
   if (!(await pages.ready())) { say(""); pages.show(false); return; }
   say("");
   const at = await paper.place!.press!.save(paper.root, `${fileName()}.pdf`);
@@ -396,7 +396,7 @@ async function savePdf() {
 /** Gathers what a journal needs: the sources, the pictures and styles they use, and the finished reference list. */
 async function sendPaper() {
   if (!canPress()) return;
-  say("Getting the paper ready");
+  say("Preparing the PDF");
   const good = await pages.ready(), place = paper.place;
   say("");
   if (!place) return;
@@ -409,8 +409,8 @@ async function sendPaper() {
   const some = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`, tex = [...texts.keys()].filter((p) => /\.tex$/i.test(p)).length, bib = texts.size - tex;
   sender.show({
     name: fileName(), notes: notes.length,
-    has: [some(tex, "LaTeX file"), ...(used.length ? [some(used.length, "picture")] : []), ...(bib || bbl ? ["your references, and the finished list made from them"] : []), ...(own.length ? [some(own.length, "style file")] : [])],
-    warn: [...(!good ? ["LaTeX couldn’t make the pages"] : []), ...bad.slice(0, 4).map((p) => p.say), ...(bad.length > 4 ? [`${bad.length - 4} more, listed beside the pages`] : []), ...(gaps ? [`${gaps === 1 ? "One citation or cross-reference" : `${gaps} citations or cross-references`} ${gaps === 1 ? "points" : "point"} at nothing`] : [])],
+    has: [some(tex, "LaTeX file"), ...(used.length ? [some(used.length, "picture")] : []), ...(bib || bbl ? ["your references and the finished reference list"] : []), ...(own.length ? [some(own.length, "style file")] : [])],
+    warn: [...(!good ? ["LaTeX couldn’t make the pages"] : []), ...bad.slice(0, 4).map((p) => p.say), ...(bad.length > 4 ? [`${bad.length - 4} more, listed beside the preview`] : []), ...(gaps ? [`${gaps === 1 ? "One citation or cross-reference" : `${gaps} citations or cross-references`} ${gaps === 1 ? "has" : "have"} no target`] : [])],
     async send(withNotes) {
       const out: [string, Uint8Array<ArrayBuffer>][] = [], inside = [...texts.keys()].every((p) => p.startsWith(base)), as = (p: string) => (inside ? p.slice(base.length) : p);
       for (const [p, t] of withNotes ? texts : takeApart(paper.root, withoutNotes(doc, notes))) out.push([as(p), encode(t, paper.parts.get(p)?.format ?? plain) as Uint8Array<ArrayBuffer>]);
@@ -527,14 +527,14 @@ function commands(): Item[] {
   const next = (name: string, hint: string | undefined, run: () => void): Item => ({ group: "Paper", name, hint, run });
   return [
     ...(dirty || !paper.place ? [next("Save", "Ctrl S", () => void saveFile())] : []),
-    next(pages.open ? (dirty ? "Update the printed pages" : "Close the printed pages") : "See the printed pages", "Ctrl Enter", showPages),
+    next(pages.open ? (dirty ? "Update the PDF preview" : "Close the PDF preview") : "Open the PDF preview", "Ctrl Enter", showPages),
     next("Find and replace", "Ctrl F", () => finder.show()),
     { ...next("Check the spelling", "F7", proof), deep: !howMany(view) },
-    ...(ownWords().length ? [{ ...next("Words added to this paper: spelling", undefined, showWords), deep: true }] : []),
+    ...(ownWords().length ? [{ ...next("Dictionary: words added to this paper", undefined, showWords), deep: true }] : []),
     next("Send to a journal", undefined, () => void attempt(sendPaper)),
     next("Pictures", undefined, () => void library.show(shelf)),
-    next("Parts: see and arrange sections and files", undefined, showMap),
-    ...(paper.place?.git ? [next("Changes: commit, history, pull and push", "Ctrl Shift G", showChanges), next("How this passage changed: history of a paragraph", "Ctrl Shift H", showPast)] : []),
+    next("Structure: see and arrange sections and files", undefined, showMap),
+    ...(paper.place?.git ? [next("Changes: commit, history, pull and push", "Ctrl Shift G", showChanges), next("Passage history: earlier wordings of a paragraph", "Ctrl Shift H", showPast)] : []),
     next("How it looks: theme, text size, focus", undefined, () => looks.show(null)),
     { group: "Paper", name: "Word count: section, paper, and what to leave out", deep: true, run: () => counter.show(settings.count ? countEl : null) },
     { group: "Paper", name: "Save the PDF export", title: () => document.createTextNode("Save the PDF"), deep: true, run: () => void attempt(savePdf) },
@@ -548,8 +548,8 @@ function commands(): Item[] {
     ...doc.files.map((f): Item => ({ group: "Files", name: f.path, deep: true, run: () => goTo(f.path, f.open) })),
     ...(["auto", "light", "dark"] as const).filter((t) => t !== settings.theme).map((t) => look(t === "auto" ? "Match system theme" : `${t === "light" ? "Light" : "Dark"} theme`, { theme: t })),
     look(settings.fade ? "Turn off fading while you write" : "Turn on fading while you write", { fade: !settings.fade }),
-    look(settings.para ? "Keep the whole section bright" : "Keep one paragraph bright", { para: !settings.para, fade: true }),
-    look(settings.steady ? "Let the line you’re on move down the page" : "Keep the line you’re on steady", { steady: !settings.steady }),
+    look(settings.para ? "Fade everything but this section" : "Fade everything but this paragraph", { para: !settings.para, fade: true }),
+    look(settings.steady ? "Let the current line move down the page" : "Keep the current line at a steady height", { steady: !settings.steady }),
     look(settings.count ? "Hide the word count" : "Show the word count", { count: !settings.count }), look(settings.contrast ? "Standard contrast" : "High contrast", { contrast: !settings.contrast }),
     look("Larger text", { size: Math.min(28, settings.size + 1) }), look("Smaller text", { size: Math.max(15, settings.size - 1) }),
     ...adder.things().map((t): Item => ({ group: "Add", deep: true, name: `Add insert ${t.name} ${t.also}`, title: () => document.createTextNode(t.name), run: () => t.run("") })),
@@ -586,7 +586,7 @@ async function shelf(): Promise<Shelf> {
     goAt: (at) => { touched = true; view.focus(); const o = view.state.field(model).doc.objs.find((x) => x.from === at); view.dispatch({ selection: { anchor: at, head: o?.to ?? at }, effects: EditorView.scrollIntoView(at, { y: "center" }) }); },
     put: (name) => { view.focus(); adder.figure([name]); }, add: (files) => adder.keep(files),
     rename: renamePicture,
-    swap: (name, from) => adder.pickPicture(() => from.getBoundingClientRect(), name, (to) => { const now = view.state.doc.toString(); view.dispatch({ changes: swapped(now, name, to, view.state.field(model).doc.graphics), userEvent: "input" }); void library.again(`Now shows ${to}`); }),
+    swap: (name, from) => adder.pickPicture(() => from.getBoundingClientRect(), name, (to) => { const now = view.state.doc.toString(); view.dispatch({ changes: swapped(now, name, to, view.state.field(model).doc.graphics), userEvent: "input" }); void library.again(`Replaced with ${to}`); }),
     undo: async () => { undo(view); await watchPictures(); },
   };
 }
@@ -613,7 +613,7 @@ async function renamePicture(name: string, want: string): Promise<string | null>
   await prepare(changes.map((c) => `\\includegraphics{${mentions(now).find((m) => m.from <= c.from && c.to <= m.to)!.name.replace(/[^/]+$/, (x) => to + x.slice(stemOf(x).length))}}`).join(), graphics);
   if (changes.length) view.dispatch({ changes, userEvent: "input" });
   else if (!dirty) await settleNames();
-  void library.again(changes.length ? `Renamed, here and in ${changes.length === 1 ? "the one place" : `the ${changes.length} places`} it’s used. Save to finish.` : "Renamed");
+  void library.again(changes.length ? `Renamed, and updated in ${changes.length === 1 ? "one place" : `${changes.length} places`}. Save to finish.` : "Renamed");
   return null;
 }
 /** After a save, removes whichever of a renamed picture's two files the paper doesn't use. Only ever an exact copy, and never one another .tex file asks for. */
@@ -678,7 +678,7 @@ function showPast() {
   if (!p || p.from < doc.bodyFrom) { say("Put the cursor in a paragraph first"); return; }
   void versions.story(desk, { text: s.slice(p.from, p.to), path: fileAt(doc, p.from) ?? paper.root, use: (was) => {
     view.dispatch({ changes: { from: p.from, to: p.to, insert: was }, selection: { anchor: p.from }, effects: EditorView.scrollIntoView(p.from, { y: "center" }), userEvent: "arrange" });
-    say("The older wording is back. Undo returns");
+    say("Earlier wording restored. Undo to reverse.");
   } });
 }
 function desk(): Desk {
@@ -696,8 +696,8 @@ async function bringBack(v: Version) {
   const at = paper, git = at.place!.git!, root = await git.blob(v.id, at.root), lf = (b: Uint8Array) => new TextEncoder().encode(new TextDecoder().decode(b).replaceAll("\r\n", "\n"));
   if (!root) throw new Error(`${at.root} wasn’t in that version`);
   const p = await assemble(at.root, lf(root), { read: async (q) => { const b = await git.blob(v.id, q); return b && lf(b); } });
-  if (!(await become(p, at))) { if (paper === at) say("The paper is already as it was then"); return; }
-  say(`Back to ${since(v.when)}. Undo returns; save to keep it.`);
+  if (!(await become(p, at))) { if (paper === at) say("The paper already matches that version"); return; }
+  say(`Restored the version saved ${since(v.when)}. Save to keep it, or undo.`);
 }
 const inPaper = () => new Set(takeApart(paper.root, view.state.doc.toString()).keys());
 function scene(): Scene {
@@ -728,7 +728,7 @@ function scene(): Scene {
       const to = pathFor(file, paper.root);
       if (!to) return "Use letters, numbers and dashes in the file name";
       if (taken().has(to.path)) return `There is already a file called ${to.path}`;
-      if (apply(add(text, at, linked(to.arg, to.path, `${heading}\n`)), `Added ${t}. Its file is made when you save.`)) map.added(to.path, safeTitle(t));
+      if (apply(add(text, at, linked(to.arg, to.path, `${heading}\n`)), `Added ${t}. The file will be created when you save.`)) map.added(to.path, safeTitle(t));
       return null;
     },
     link: (path, spot) => void bring(path, null, spot),
@@ -736,10 +736,10 @@ function scene(): Scene {
     takeOut(i) {
       const b = sheets[i].block, kept = b ? [...takeApart("", text.slice(b.from, b.to))].filter(([p]) => p) : [], name = title(i);
       for (const [p, t] of kept) paper.gone.set(p, t);
-      apply(takeOut(sheets[i]), `Took out ${name}. Its file stays in the folder.`);
+      apply(takeOut(sheets[i]), `Removed ${name} from the paper. The file stays in the folder.`);
     },
     split(i) { const n = nameFor(sheets[i].title, paper.root, sheets, taken()); apply(split(text, sheets[i], n.arg, n.path), `Moved ${title(i)} to ${n.path}`); },
-    supply: (path) => { apply(supply(text, paper.root, path, "\n"), `Added ${path}. Its file is made when you save.`); },
+    supply: (path) => { apply(supply(text, paper.root, path, "\n"), `Added ${path}. The file will be created when you save.`); },
     undo: () => { undo(view); map.again(); },
   };
 }
@@ -749,13 +749,13 @@ async function bring(path: string, bytes: Uint8Array | null, spot: Spot) {
     const have = inPaper(), base = paper.root.includes("/") ? paper.root.slice(0, paper.root.lastIndexOf("/") + 1) : "", there = bytes ? await paper.place?.read(path) : null;
     if (!paper.place) throw new Error("Choose the paper’s folder first, so its files can be saved together");
     if (have.has(path)) throw new Error(`${path} is already in the paper`);
-    if (!path.startsWith(base) || !pathFor(path.slice(base.length), paper.root)) throw new Error(`Rename ${path} using letters, numbers and dashes to bring it in`);
+    if (!path.startsWith(base) || !pathFor(path.slice(base.length), paper.root)) throw new Error(`Rename ${path} using letters, numbers and dashes before adding it`);
     if (there && bytes && new TextDecoder().decode(there) !== new TextDecoder().decode(bytes)) throw new Error(`The folder has a different file called ${path}. Rename one of them.`);
     const arg = path.slice(base.length).replace(/\.tex$/i, ""), enc = new TextEncoder();
     const p = await assemble(paper.root, enc.encode(`\\input{${arg}}\n`), { read: async (q) => { if (have.has(q)) return null; const g = paper.gone.get(q); return g !== undefined ? enc.encode(g) : q === path && bytes ? bytes : paper.place!.read(q); } });
     const text = p.parts.get(path)?.text;
     if (text === undefined) throw new Error(p.missing[0] ? `Couldn’t read ${p.missing[0]}` : `Couldn’t read ${path}`);
-    if (/^[^%\n]*\\begin\{document\}/m.test(text)) throw new Error(`${path} is a whole paper of its own, so it can’t go inside this one`);
+    if (/^[^%\n]*\\begin\{document\}/m.test(text)) throw new Error(`${path} is a complete paper, so it can’t be added to this one`);
     for (const [q, part] of p.parts) if (q !== paper.root && !paper.gone.has(q) && !paper.parts.has(q) && !(q === path && bytes && !there)) paper.parts.set(q, part);
     const now = view.state.doc.toString(), { doc } = view.state.field(model), { sheets } = survey(now, doc, paper.root, []), at = placeOf(now, doc, sheets, spot);
     if (at === null) return;
@@ -777,13 +777,13 @@ function paperMenu() {
   const { doc } = view.state.field(model), text = view.state.doc.toString(), t = doc.fields.get("title"), title = t && text.slice(t.from, t.to).trim(), git = paper.place?.git;
   const some = (n: number, one: string, more = `${one}s`) => (n ? `${n} ${n === 1 ? one : more}` : ""), files = doc.files.length + doc.tails.length + 1, heads = doc.regions.filter((r) => r.level === 1).length;
   const trouble = pages.problems.filter((p) => p.kind !== "look").length, row = (name: string, run: () => void, now?: Row["now"], hint?: string): Row => ({ name, run, now, hint });
-  const changes = git?.status().then((s) => (!s ? "Not tracked yet" : s.behind ? `${s.behind} to pull` : s.files.length ? `${some(s.files.length, "file")} changed` : s.ahead ? `${some(s.ahead, "commit")} to push` : "Up to date")).catch((e) => (needsTrust(e) ? "Needs your trust" : ""));
+  const changes = git?.status().then((s) => (!s ? "No version history" : s.behind ? `${s.behind} to pull` : s.files.length ? `${some(s.files.length, "file")} changed` : s.ahead ? `${some(s.ahead, "commit")} to push` : "Up to date")).catch((e) => (needsTrust(e) ? "Folder not trusted" : ""));
   paperBox.show(document.querySelector<HTMLElement>("#paper")!, {
     title: title ? richText(title, doc) : document.createTextNode("Untitled paper"), where: paper.place ? `${paper.place.name} / ${paper.root}` : paper.root, state: dirty ? "Not saved yet" : paper.place ? "Saved" : "",
     groups: [
       dirty || !paper.place ? [row("Save", () => void saveFile(), "", "Ctrl S")] : [],
-      [row("Printed pages", () => { if (!pages.open) showPages(); }, trouble ? some(trouble, "problem") : some(pages.count, "page"), "Ctrl Enter"), row("Save the PDF…", () => void attempt(savePdf)), row("Send to a journal…", () => void attempt(sendPaper))],
-      [row("Parts", showMap, files > 1 ? some(files, "file") : some(heads, "section")), row("Find and replace", () => finder.show(), "", "Ctrl F"), ...(speaking() ? [row("Spelling", proof, some(howMany(view), "word to look at", "words to look at") || "Nothing to look at", "F7")] : []), row("Pictures", () => void library.show(shelf), some(new Set(mentions(text).map((m) => m.name)).size, "picture")), ...(git ? [row("Changes", showChanges, changes, "Ctrl Shift G")] : [])],
+      [row("PDF preview", () => { if (!pages.open) showPages(); }, trouble ? some(trouble, "problem") : some(pages.count, "page"), "Ctrl Enter"), row("Save the PDF…", () => void attempt(savePdf)), row("Send to a journal…", () => void attempt(sendPaper))],
+      [row("Structure", showMap, files > 1 ? some(files, "file") : some(heads, "section")), row("Find and replace", () => finder.show(), "", "Ctrl F"), ...(speaking() ? [row("Spelling", proof, some(howMany(view), "word to check", "words to check") || "Nothing to check", "F7")] : []), row("Pictures", () => void library.show(shelf), some(new Set(mentions(text).map((m) => m.name)).size, "picture")), ...(git ? [row("Changes", showChanges, changes, "Ctrl Shift G")] : [])],
     ],
     foot: [{ name: "New", hint: "Start a new paper", run: () => starter.show() }, { name: "Open", hint: "Open another paper", run: () => void opening() }, { name: "How it looks", run: () => looks.show(document.querySelector<HTMLElement>("#paper")) }],
   }, others().then((list) => list.map((i): Row => { const [folder, root] = i.name.split(" / "); return { name: folder, now: root, run: i.run }; })));
@@ -795,8 +795,8 @@ function goTo(path: string, open: number) {
   touched = true; view.dispatch({ selection: { anchor: open }, effects: EditorView.scrollIntoView(open, { y: "start", yMargin: 20 }) });
 }
 function toRefs() { const o = view.state.field(model).doc.objs.find((x) => x.kind === "refs"); if (o) view.dispatch({ effects: EditorView.scrollIntoView(o.from, { y: "start", yMargin: 20 }) }); }
-const proof = () => { if (!speaking()) say(settings.spell === "off" ? "Spelling is off. Turn it on in How it looks" : "There’s no dictionary for this paper’s language"); else if (!nextSlip(view)) say("No spelling to look at"); };
-const showWords = () => palette.show("Words added to this paper", ownWords().map((w): Item => ({ name: w, hint: "Take out", run: () => { dropWord(w); if (ownWords().length) showWords(); } })));
+const proof = () => { if (!speaking()) say(settings.spell === "off" ? "Spelling is off. Turn it on in How it looks" : "There’s no dictionary for this paper’s language"); else if (!nextSlip(view)) say("No misspellings found"); };
+const showWords = () => palette.show("This paper’s dictionary", ownWords().map((w): Item => ({ name: w, hint: "Remove", run: () => { dropWord(w); if (ownWords().length) showWords(); } })));
 const showCommands = () => palette.show("Search commands and sections", commands());
 document.querySelector<HTMLElement>("#commands")!.onclick = showCommands;
 document.querySelector<HTMLElement>("#paper")!.onclick = paperMenu;

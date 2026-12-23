@@ -28,7 +28,7 @@ export function move(text: string, d: Doc, sheets: Sheet[], i: number, spot: Spo
   if (!b || at === null) return null;
   const to = sheets[i].part ? blanks(text, b.to) : b.to;
   if (at >= b.from && at <= blanks(text, b.to)) return null;
-  if (/\\include\s*\{/.test(text.slice(b.from, b.to).split(IN)[0]) && d.files.some((f) => f.open <= at && at <= f.close)) return "A file brought in with \\include can only sit in the main file";
+  if (/\\include\s*\{/.test(text.slice(b.from, b.to).split(IN)[0]) && d.files.some((f) => f.open <= at && at <= f.close)) return "A file added with \\include can only go in the main file";
   return [{ from: b.from, to, insert: "" }, { from: at, to: at, insert: lines(text, at, text.slice(b.from, to), sheets[i].part) }];
 }
 export const linked = (arg: string, path: string, body: string) => `\\input{${arg}}${IN}${path}\n${body}\n${OUT}\n`;

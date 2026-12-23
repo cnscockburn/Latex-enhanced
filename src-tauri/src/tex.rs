@@ -94,7 +94,7 @@ fn run(p: &Press, mut c: Command, limit: u64) -> Res<bool> {
                 let _ = child.kill();
                 let _ = child.wait();
                 *held = None;
-                return Err(if late { "LaTeX was still going after several minutes, so it was stopped. Something in the paper may be sending it round in circles.".into() } else { STOPPED.into() });
+                return Err(if late { "LaTeX was stopped after several minutes. Something in the paper may be causing an endless loop.".into() } else { STOPPED.into() });
             }
         }
         std::thread::sleep(Duration::from_millis(40));
@@ -129,7 +129,7 @@ fn build(press: &Press, x: &Paper, engine: &str, get: bool, trusted: bool, tell:
     let (between, pdf, log) = (["aux", "toc", "lof", "lot", "out", "bbl", "ind"], x.made("pdf"), x.made("log"));
     let fresh = |p: &Path| when(p).is_some_and(|t| t >= start);
     let words = |p: &Path| String::from_utf8_lossy(&fs::read(p).unwrap_or_default()).to_string();
-    tell("Setting the pages");
+    tell("Typesetting");
     let mut was = sum(&notes(&x.out, &between));
     let mut passes = 1;
     typeset()?;
@@ -149,7 +149,7 @@ fn build(press: &Press, x: &Paper, engine: &str, get: bool, trusted: bool, tell:
         let now = mark(&format!("{}{}", if biber { sum(std::slice::from_ref(&bcf)) } else { asks }, sum(&bibs)));
         let seen = x.out.join("references.seen");
         if !x.made("bbl").is_file() || words(&seen) != now {
-            tell("Gathering the references");
+            tell("Making the reference list");
             let name = if biber { "biber" } else { "bibtex" };
             match program(name) {
                 None => refs = Some(format!("{name} isn’t installed, so the references can’t be made. Install the {name} package.")),
@@ -178,7 +178,7 @@ fn build(press: &Press, x: &Paper, engine: &str, get: bool, trusted: bool, tell:
         if now == was || passes >= 6 || !log.is_file() { break; }
         was = now;
         passes += 1;
-        tell("Settling the numbers");
+        tell("Updating cross-references");
         typeset()?;
     }
     Ok(Made { pdf: fresh(&pdf), log: if fresh(&log) { words(&log) } else { String::new() }, miktex, seconds: clock.elapsed().as_secs_f32(), passes, refs })
@@ -187,7 +187,7 @@ fn build(press: &Press, x: &Paper, engine: &str, get: bool, trusted: bool, tell:
 #[tauri::command(async)]
 pub fn tex_make(app: AppHandle, press: State<Press>, dir: String, root: String, engine: String, get: bool) -> Res<Made> {
     let x = paper(folder(&app, &dir)?, &root, &cache(&app)?)?;
-    if press.busy.swap(true, Ordering::SeqCst) { return Err("LaTeX is already at work".into()); }
+    if press.busy.swap(true, Ordering::SeqCst) { return Err("LaTeX is already running".into()); }
     press.stop.store(false, Ordering::SeqCst);
     let made = build(&press, &x, &engine, get, trust::is(&app, &dir), &|t| { let _ = app.emit("press", t); });
     press.busy.store(false, Ordering::SeqCst);
@@ -199,7 +199,7 @@ pub fn tex_stop(press: State<Press>) { press.stop.store(true, Ordering::SeqCst);
 /// The pages (`pdf`), what links them to the text (`synctex.gz`), or the finished reference list (`bbl`). Like `read`, no leading byte means there is none.
 #[tauri::command(async)]
 pub fn tex_read(app: AppHandle, dir: String, root: String, what: String) -> Res<Response> {
-    if !["pdf", "synctex.gz", "bbl"].contains(&what.as_str()) { return Err("Nothing like that is kept".into()); }
+    if !["pdf", "synctex.gz", "bbl"].contains(&what.as_str()) { return Err("No such file".into()); }
     let x = paper(folder(&app, &dir)?, &root, &cache(&app)?)?;
     Ok(Response::new(fs::read(x.made(&what)).map(|mut b| { b.insert(0, 1); b }).unwrap_or_default()))
 }
@@ -223,7 +223,7 @@ fn keep(app: &AppHandle, window: &WebviewWindow, near: Option<&Path>, name: &str
 #[tauri::command(async)]
 pub fn tex_save(app: AppHandle, window: WebviewWindow, dir: String, root: String, name: String) -> Res<Option<String>> {
     let x = paper(folder(&app, &dir)?, &root, &cache(&app)?)?;
-    let b = fs::read(x.made("pdf")).map_err(|_| "There are no pages yet")?;
+    let b = fs::read(x.made("pdf")).map_err(|_| "There’s no PDF yet")?;
     keep(&app, &window, Some(&x.cwd), &name, "pdf", "Save the PDF", &b)
 }
 /// The files to send, packed by the page. They come as the body, and their name in a header.
@@ -238,7 +238,7 @@ pub fn save_zip(app: AppHandle, window: WebviewWindow, request: Request<'_>) -> 
 #[tauri::command(async)]
 pub fn open_saved(press: State<Press>, path: String, show: bool) -> Res<()> {
     let p = PathBuf::from(&path);
-    if !press.saved.lock().unwrap().contains(&p) { return Err("That wasn’t saved from here".into()); }
+    if !press.saved.lock().unwrap().contains(&p) { return Err("This app didn’t save that file".into()); }
     if show { tauri_plugin_opener::reveal_item_in_dir(&p) } else { tauri_plugin_opener::open_path(&p, None::<&str>) }.map_err(|e| e.to_string())
 }
 /// Clears away pages of papers not opened for two months.

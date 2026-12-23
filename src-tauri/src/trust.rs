@@ -22,7 +22,7 @@ pub fn add(app: &AppHandle, dir: &str) -> Res<()> {
     all.insert(dir.into());
     let mut list: Vec<&String> = all.iter().collect();
     list.sort();
-    let at = store(app).ok_or("nowhere to keep settings")?;
+    let at = store(app).ok_or("the settings folder couldn’t be found")?;
     fs::create_dir_all(at.parent().unwrap()).map_err(told)?;
     put(&at, &serde_json::to_vec_pretty(&list).map_err(|e| e.to_string())?)
 }
@@ -59,7 +59,7 @@ pub fn trust(app: AppHandle, window: WebviewWindow, dir: String) -> Res<bool> {
     let d = folder(&app, &dir)?;
     if is(&app, &dir) { return Ok(true); }
     let name = d.file_name().map_or_else(|| dir.clone(), |n| n.to_string_lossy().to_string());
-    let yes = agreed(&window, &name, &format!("This paper can run programs on your computer, through its git settings, LuaLaTeX or biber. They could read, change or send your files.\n\nTrust it if you made it, or if you know who did.\n\n{dir}"));
+    let yes = agreed(&window, &name, &format!("This paper can run programs on your computer, through its git settings, LuaLaTeX or biber. They could read, change or send your files.\n\nOnly trust it if you made it or know who did.\n\n{dir}"));
     if yes { add(&app, &dir)?; }
     Ok(yes)
 }

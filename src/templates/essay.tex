@@ -8,7 +8,7 @@
 \usepackage{titlesec,titling,caption}
 \usepackage[hidelinks]{hyperref}
 
-% The look: one accent colour, quiet headings, and room to breathe.
+% The look: one accent colour, light headings and wide margins.
 \definecolor{accent}{HTML}{B3260A}
 \linespread{1.12}
 \titleformat{\section}{\Large\bfseries}{\llap{\color{accent}\normalfont\thesection\hspace{1.1em}}}{0pt}{}
@@ -32,20 +32,20 @@
 \section{Introduction}
 
 %%example
-Good writing begins with a question the reader already half holds. Say what is known, then what is not, and why the gap matters. Two or three sentences are enough; the rest of the paper can carry the weight.
+Introduce the question. Say what is already known, what is not, and why the gap matters. A few sentences are often enough.
 
-This format is set in Palatino on a narrow column of about sixty-five characters, the length most people read with least effort. Section numbers sit in the margin, so the text keeps one clean edge.
+This format uses Palatino in a narrow column of about 65 characters, which is a comfortable length to read. Section numbers sit in the margin.
 
-\section{What we did}
+\section{Method}
 
-Describe the work in the order a colleague would need to repeat it. Put the one relation everything rests on where it can be seen:
+Describe the work in enough detail for a colleague to repeat it. Set important equations on their own line:
 \begin{equation}
   S(t) = S_0\, e^{-\lambda t} + \int_0^t g(\tau)\, e^{-\lambda (t-\tau)}\, d\tau .
 \end{equation}
-Here $S(t)$ is skill at time $t$, $\lambda$ the rate at which it fades, and $g$ what practice puts back.
+Here $S(t)$ is skill at time $t$, $\lambda$ the rate at which it fades, and $g$ the gain from practice.
 
 \begin{table}[h]
-  \caption{A small table, with rules only where they help.}
+  \caption{Scores before and after eight weeks.}
   \begin{tabular}{lrr}
     \toprule
     Condition & Before & After \\
@@ -56,9 +56,9 @@ Here $S(t)$ is skill at time $t$, $\lambda$ the rate at which it fades, and $g$ 
   \end{tabular}
 \end{table}
 
-\section{What it means}
+\section{Discussion}
 
-Return to the question you opened with. Say what a reader should now believe, and how sure they should be.
+Return to the question in the introduction. Say what the results show, and how certain they are.
 %%end
 
 \end{document}

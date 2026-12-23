@@ -323,11 +323,11 @@ export function drawObj(o: Obj, src: string, d: Doc, field: (f: string) => strin
           e.dataset.key = key;
           n.append(e);
         });
-        if (!d.cited.length) n.append(el("div", "holder", "Cited works will be listed here."));
+        if (!d.cited.length) n.append(el("div", "holder", "References you cite will be listed here."));
         const rest = [...d.bib].filter(([k, b]) => b.entry && !d.cited.includes(k));
         if (rest.length) {
           const b = el("button", "act refs-more"), box = el("div", "refs-rest", ...rest.map(([key, x]) => { const e = el("div", "ref-entry", el("span", "ref-t", richText(reference(x.entry!), d))); e.dataset.key = key; return e; }));
-          const show = () => { box.hidden = !spare; b.setAttribute("aria-expanded", String(spare)); b.textContent = `${spare ? "Hide" : "Show"} ${rest.length === 1 ? "the one" : rest.length} not cited, which won’t be printed`; };
+          const show = () => { box.hidden = !spare; b.setAttribute("aria-expanded", String(spare)); b.textContent = `${spare ? "Hide" : "Show"} ${rest.length} uncited, not printed`; };
           b.type = "button"; b.onclick = () => { spare = !spare; show(); }; show();
           n.append(b, box);
         }
@@ -380,5 +380,5 @@ export function paintRefs(n: ParentNode, d: Doc) {
   b.onclick = () => (checking() ? stopChecking() : void checkAll(list));
   const all = list.map((e) => resultFor(e)), n1 = (f: (r: (typeof all)[number]) => boolean) => all.filter(f).length;
   const good = n1((r) => r.state === "checked" && !r.differs.length), look = n1((r) => (r.state === "checked" && !!r.differs.length) || r.state === "wrong" || r.state === "unregistered" || r.state === "found"), none = n1((r) => r.state === "nodoi" || r.state === "nomatch"), left = n1((r) => ["unchecked", "nodoi", "busy", "failed"].includes(r.state));
-  n.querySelector(".refs-sum")!.textContent = checking() ? `${list.length - left} of ${list.length}` : good + look ? `${good} match, ${look} to look at${none ? `, ${none} without a DOI` : ""}` : "";
+  n.querySelector(".refs-sum")!.textContent = checking() ? `${list.length - left} of ${list.length}` : good + look ? `${good} match, ${look} to check${none ? `, ${none} without a DOI` : ""}` : "";
 }

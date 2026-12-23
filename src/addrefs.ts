@@ -44,7 +44,7 @@ export function refBox(o: Asked): HTMLElement {
         const got = await lookup(q);
         if (!dom.isConnected) return;
         if (input.value.trim() === q) { searched = q; rows = got.map((w) => { const r: Row = { lead: null, state: "ready", on: false }; settle(r, w, asEntry(w, "new")); r.on = false; return r; }); }
-        if (!got.length) { busy = false; draw(); say.textContent = "Crossref has nothing like this."; return; }
+        if (!got.length) { busy = false; draw(); say.textContent = "No matches on Crossref."; return; }
       } catch { busy = false; draw(); say.textContent = "Crossref could not be reached."; say.classList.add("bad"); return; }
     }
     busy = false; draw();
@@ -63,17 +63,17 @@ export function refBox(o: Asked): HTMLElement {
   };
   const enter = () => { const n = rows.some((r) => r.state === "waiting" || r.state === "failed"); if (n || (!rows.length && input.value.trim())) void fetchAll(); else if (chosen().length) finish(); else list.querySelector<HTMLInputElement>("input:not(:disabled)")?.focus(); };
   const note = (r: Row): Node | string => {
-    if (r.had?.sure) return el("span", o.cite ? "quiet" : "r-warn", o.cite ? "Already in your references, so this cites the one you have" : "Already in your references");
+    if (r.had?.sure) return el("span", o.cite ? "quiet" : "r-warn", o.cite ? "Already in your references. The existing entry will be cited." : "Already in your references");
     if (!r.had) return "";
-    const n = el("span", "r-warn", `You have this title already, as ${label(r.had.key)}. `), key = r.had.key;
-    if (o.cite) { const b = el("button", "act", "Cite that one"); b.type = "button"; b.onclick = () => o.done([], [key]); n.append(b); }
+    const n = el("span", "r-warn", `This title is already in your references, as ${label(r.had.key)}. `), key = r.had.key;
+    if (o.cite) { const b = el("button", "act", "Cite existing entry"); b.type = "button"; b.onclick = () => o.done([], [key]); n.append(b); }
     return n;
   };
   const draw = () => {
     const at = [...list.querySelectorAll("input")].indexOf(document.activeElement as HTMLInputElement);
     list.replaceChildren(...rows.map((r) => {
       const id = r.lead && r.lead.kind !== "bibtex" ? `${r.lead.kind === "arxiv" ? "arXiv:" : ""}${r.lead.id}` : "";
-      if (r.state !== "ready") return el("div", `r-row ${r.state}`, el("span", "r-mark"), el("div", "", el("span", "doi", id), el("div", "r-note", r.state === "busy" ? "Looking it up…" : r.state === "none" ? el("span", "bad", "Nobody has a record of this. Check it for a missing character.") : r.state === "failed" ? el("span", "bad", "Couldn’t be reached. Enter tries again.") : "Press Enter to look it up")));
+      if (r.state !== "ready") return el("div", `r-row ${r.state}`, el("span", "r-mark"), el("div", "", el("span", "doi", id), el("div", "r-note", r.state === "busy" ? "Looking it up…" : r.state === "none" ? el("span", "bad", "No record found. Check for a missing character.") : r.state === "failed" ? el("span", "bad", "Couldn’t connect. Press Enter to try again.") : "Press Enter to look it up")));
       const c = el("input"), stuck = !!r.had?.sure && !o.cite;
       c.type = "checkbox"; c.checked = r.on; c.disabled = stuck; c.onchange = () => { r.on = c.checked; foot(); };
       c.onkeydown = (k) => { if (k.key === "Enter") { k.preventDefault(); if (!chosen().length && !stuck) r.on = true; finish(); } else if (k.key === "ArrowDown" || k.key === "ArrowUp") { k.preventDefault(); const all = [...list.querySelectorAll<HTMLInputElement>("input:not(:disabled)")], n = all.indexOf(c) + (k.key === "ArrowDown" ? 1 : -1); (all[n] ?? (n < 0 ? input : c)).focus(); } };
@@ -86,7 +86,7 @@ export function refBox(o: Asked): HTMLElement {
   const foot = () => {
     const n = chosen(), fresh = n.filter((r) => !r.had?.sure).length, wait = rows.filter((r) => r.state === "waiting" || r.state === "failed").length;
     say.classList.remove("bad");
-    say.textContent = busy ? "Looking up one at a time…" : wait ? `Enter looks ${wait === 1 ? "it" : `${wait}`} up. Only the ${wait === 1 ? "number is" : "numbers are"} sent.` : searched ? "Tick the ones you want" : rows.length ? (n.length ? "Enter puts them in" : "") : input.value.trim() ? "Enter searches Crossref for this title" : "Paste as many as you like at once";
+    say.textContent = busy ? "Looking up one at a time…" : wait ? `Enter looks ${wait === 1 ? "it" : `${wait}`} up. Only the ${wait === 1 ? "number is" : "numbers are"} sent.` : searched ? "Tick the references to add" : rows.length ? (n.length ? "Enter puts them in" : "") : input.value.trim() ? "Enter searches Crossref for this title" : "You can paste several at once";
     go.hidden = !n.length; go.textContent = o.cite ? (fresh ? "Add and cite" : "Cite") : `Add ${fresh === 1 ? "reference" : `${fresh} references`}`;
   };
   go.onclick = finish;

@@ -16,8 +16,8 @@ function plain(msg: string, seen: string): Omit<Problem, "raw" | "path" | "line"
   if ((x = at(/^\\begin\{(.+?)\} on input line (\d+) ended by \\end\{(.+?)\}/))) return { kind: "stop", ...(x[3] === "document" ? { begun: { env: x[1], line: Number(x[2]) }, say: `${q(x[1])} is begun but never ended.` } : { say: `${q(x[1])} is begun, but ${q(x[3])} is ended here.` }) };
   if (/^Missing \$ inserted/.test(m)) { const c = /[_^]\s*$/.exec(seen)?.[0].trim(); return { kind: "stop", say: c ? `${q(c)} only works in maths. Put it between dollar signs, or write \\${c} for the character itself.` : "Some maths here is missing a dollar sign." }; }
   if (/^Display math should end with \$\$|^Bad math environment delimiter/.test(m)) return { kind: "stop", say: "Maths begins or ends in the wrong place here." };
-  if (/^Missing \} inserted|^Missing \{ inserted|^Extra \}|^Too many \}|^Paragraph ended before|^File ended while scanning|^Argument of .* has an extra/.test(m)) return { kind: "stop", say: "A curly bracket near here is missing its partner." };
-  if (/^Missing \\(right|left|endgroup|cr)|^Extra \\(right|left)/.test(m)) return { kind: "stop", say: "A \\left or \\right near here is missing its partner." };
+  if (/^Missing \} inserted|^Missing \{ inserted|^Extra \}|^Too many \}|^Paragraph ended before|^File ended while scanning|^Argument of .* has an extra/.test(m)) return { kind: "stop", say: "A curly bracket near here is never matched." };
+  if (/^Missing \\(right|left|endgroup|cr)|^Extra \\(right|left)/.test(m)) return { kind: "stop", say: "A \\left or \\right near here is never matched." };
   if (/^Extra alignment tab/.test(m)) return { kind: "stop", say: "This row has more cells than the table has columns." };
   if (/^Misplaced alignment tab/.test(m)) return { kind: "stop", say: "“&” only works in tables. Write \\& for the character itself." };
   if (/^Misplaced \\(noalign|omit)/.test(m)) return { kind: "stop", say: "A line across the table, such as \\midrule, needs \\\\ before it." };

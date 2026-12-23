@@ -50,7 +50,7 @@ export const since = (then: number, now?: number) => ago(then, now).replace(/^(J
 export function plainly(e: unknown): string {
   const t = String((e as Error)?.message ?? e).trim();
   if (needsTrust(e)) return "This folder’s git settings can run programs on your computer, so nothing has been read yet. Trust it only if you know who set it up.";
-  if (/already exists/i.test(t) && /tag|milestone/i.test(t)) return "Someone else has already used that milestone’s name. Pull to see it, then name yours something else.";
+  if (/already exists/i.test(t) && /tag|milestone/i.test(t)) return "That milestone name is already taken. Pull to see it, then choose another name.";
   if (/would be overwritten by merge|local changes|index contains uncommitted/i.test(t)) return "Someone else changed a file that you have changed too. Commit your changes first, then pull.";
   if (/rejected|non-fast-forward|fetch first/i.test(t)) return "Someone has pushed since you last pulled. Pull first, then push.";
   if (/could not resolve host|unable to access|timed out|connection/i.test(t) && !/403|404/.test(t)) return "The repository couldn’t be reached. Check your connection.";
@@ -58,7 +58,7 @@ export function plainly(e: unknown): string {
   if (/repository.*not found|404/i.test(t)) return "There’s no repository at that address, or your account can’t see it.";
   if (/index\.lock/i.test(t)) return "Git is busy in another program. Try again in a moment.";
   if (/gpg|signing failed/i.test(t)) return "The commit couldn’t be signed. Check your signing key.";
-  if (/unrelated histories/i.test(t)) return "That repository already holds different work, so the two can’t be joined here.";
+  if (/unrelated histories/i.test(t)) return "That repository holds a different project, so the two can’t be merged here.";
   return t.replace(/^(fatal|error):\s*/i, "").split("\n")[0] || "Git couldn’t do that.";
 }
 /** A named version, such as "Submitted to journal". */
@@ -97,7 +97,7 @@ export function suggest(files: { path: string; how: How; from: string; to: strin
     for (const p of compare(f.from, f.to)) {
       const h = under(f.to, p.at + p.pieces.filter((x) => x.s >= 0).map((x) => x.t).join("").trimEnd().length), before = f.to.slice(0, p.at);
       if (h) { if (!added.has(title(h))) edited.add(title(h)); }
-      else edited.add(before.lastIndexOf("\\begin{abstract}") > before.lastIndexOf("\\end{abstract}") || /\\begin\{abstract\}/.test(p.pieces.map((x) => x.t).join("")) ? "the abstract" : !/\\begin\{document\}/.test(before) && /\\documentclass/.test(f.to) ? "the setup" : /\\documentclass/.test(f.to) ? "the opening" : file);
+      else edited.add(before.lastIndexOf("\\begin{abstract}") > before.lastIndexOf("\\end{abstract}") || /\\begin\{abstract\}/.test(p.pieces.map((x) => x.t).join("")) ? "the abstract" : !/\\begin\{document\}/.test(before) && /\\documentclass/.test(f.to) ? "the document setup" : /\\documentclass/.test(f.to) ? "the opening" : file);
     }
   }
   // A section taken out of one file and put in another has only moved.
@@ -105,7 +105,7 @@ export function suggest(files: { path: string; how: How; from: string; to: strin
   const list = (s: Set<string>) => (s.size > 3 ? many(s.size, "section") : and([...s])), said: string[] = [];
   if (added.size) said.push(`add ${list(added)}`);
   if (edited.size) said.push(`edit ${list(edited)}`);
-  if (gone.size) said.push(`take out ${list(gone)}`);
+  if (gone.size) said.push(`remove ${list(gone)}`);
   for (const [n, one] of [[refs, "reference"], [pics, "picture"]] as const) for (const [k, verb] of [["A", "add"], ["M", "update"], ["D", "remove"]] as const) if (n[k]) said.push(`${verb} ${many(n[k], one)}`);
   if (other.length) said.push(`update ${and(other.slice(0, 3))}`);
   const t = said.slice(0, 3).join(", ");

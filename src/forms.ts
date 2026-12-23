@@ -89,7 +89,7 @@ export class MathForm implements Form {
     if (!x || !this.piece.sync()) return false;
     if (this.display) {
       const src = this.host.src(), body = src.slice(x.from, x.to), used = [...src.matchAll(/\\label\{([^}]*)\}/g)].some((m) => this.host.doc().objs.some((o) => o.kind === "ref" && o.keys?.includes(m[1])));
-      this.number.i.checked = /^[a-z]+$/.test(x.env); this.number.i.disabled = used; this.number.dom.title = used ? "The text refers to this equation by its number" : "";
+      this.number.i.checked = /^[a-z]+$/.test(x.env); this.number.i.disabled = used; this.number.dom.title = used ? "Can’t be turned off, because the text refers to this equation by number" : "";
       this.many.i.checked = MANY.test(x.env); this.many.i.disabled = MANY.test(x.env) && (!/^align/.test(x.env) || /\\\\|&/.test(body.replace(/\\begin\{(\w+)\}[\s\S]*?\\end\{\1\}/g, "")));
     }
     return true;
@@ -137,7 +137,7 @@ export class MathForm implements Form {
       b.onclick = () => this.put(x);
       return b;
     };
-    if (list.length) { this.palette.replaceChildren(el("div", "sym-tabs", el("span", "quiet", "Tab puts in the first")), el("div", "chips named", ...list.map(chip))); return; }
+    if (list.length) { this.palette.replaceChildren(el("div", "sym-tabs", el("span", "quiet", "Press Tab to insert the first")), el("div", "chips named", ...list.map(chip))); return; }
     const tabs = GROUPS.map((g, i) => { const b = el("button", "", g.name); b.type = "button"; b.setAttribute("aria-pressed", String(i === this.group)); b.onmousedown = (e) => e.preventDefault(); b.onclick = () => { this.group = i; this.draw(); }; return b; });
     this.palette.replaceChildren(el("div", "sym-tabs", ...tabs), el("div", `chips${this.group ? "" : " tall"}`, ...GROUPS[this.group].list.map(chip)));
   }
@@ -199,7 +199,7 @@ export class PictureForm implements Form {
   constructor(private host: Host, shop: Shop) {
     this.caption = captionSpan(host.src()) ? caption(host, "What the picture shows") : null;
     this.wide = across(host, shop, "figure");
-    this.beside = act("Put another beside it", () => shop.picture(this.beside, "", (n) => { const s = host.src(), p = readPics(s); if (p) host.put(setPics(s, [...p, { name: n, opts: "" }]), "input"); this.sync(); }));
+    this.beside = act("Add a picture beside it", () => shop.picture(this.beside, "", (n) => { const s = host.src(), p = readPics(s); if (p) host.put(setPics(s, [...p, { name: n, opts: "" }]), "input"); this.sync(); }));
     this.swap = (i, from) => shop.picture(from, readPics(host.src())?.[i].name ?? "", (n) => { const p = readPics(host.src()); if (p) this.lay(p.map((x, k) => (k === i ? { ...x, name: n } : x))); });
     const change = act("Change", () => shop.picture(change, this.name.textContent ?? "", (n) => { const s = host.src(), p = readPicture(s); if (p) host.put(s.slice(0, p.name.from) + n + s.slice(p.name.to), "input"); this.focus(); }));
     change.setAttribute("aria-label", "Change the picture");
@@ -215,7 +215,7 @@ export class PictureForm implements Form {
   sync() {
     const s = this.host.src(), p = readPicture(s), all = readPics(s);
     if ((!p && !all) || (this.caption && !this.caption.sync())) return false;
-    this.beside.hidden = !all || all.length > 5; this.beside.textContent = all && all.length > 1 ? "Add another" : "Put another beside it";
+    this.beside.hidden = !all || all.length > 5; this.beside.textContent = all && all.length > 1 ? "Add another" : "Add a picture beside it";
     this.one.hidden = !p; this.many.hidden = !!p; this.wide.sync();
     if (!p) { this.row(all!); return true; }
     this.name.textContent = s.slice(p.name.from, p.name.to); this.name.title = this.name.textContent;
@@ -235,7 +235,7 @@ export class PictureForm implements Form {
     this.many.replaceChildren(el("div", "pcs", ...all.map((p, i) => {
       const base = p.name.split("/").pop()!, pic = el("button", "thumb", thumb(p.name, null));
       pic.type = "button"; pic.title = `Change ${p.name}`; pic.setAttribute("aria-label", `Change ${base}`); pic.onclick = () => this.swap(i, pic);
-      return el("div", "pc", pic, el("span", "path", base), el("div", "tools", small("←", `Move ${base} earlier`, i === 0, () => move(i, -1)), small("→", `Move ${base} later`, i === all.length - 1, () => move(i, 1)), small("×", `Take out ${base}`, false, () => this.lay(all.filter((_, k) => k !== i)))));
+      return el("div", "pc", pic, el("span", "path", base), el("div", "tools", small("←", `Move ${base} earlier`, i === 0, () => move(i, -1)), small("→", `Move ${base} later`, i === all.length - 1, () => move(i, 1)), small("×", `Remove ${base}`, false, () => this.lay(all.filter((_, k) => k !== i)))));
     })));
   }
   focus() { if (this.caption) this.caption.focus(); else if (this.one.hidden) this.many.querySelector<HTMLElement>("button")?.focus({ preventScroll: true }); else this.range.focus({ preventScroll: true }); }
@@ -257,7 +257,7 @@ export class GraphForm implements Form {
   constructor(private host: Host) {
     this.caption = captionSpan(host.src()) ? caption(host, "What the graph shows") : null;
     const label = (name: string, key: "xlabel" | "ylabel") => field(name, () => words(readPlot(host.src())?.[key] ?? ""), (t) => this.put(axisOption(host.src(), key, t.trim() ? `{${latex(t)}}` : null)), "half");
-    this.axes = [label("Across", "xlabel"), label("Up", "ylabel")];
+    this.axes = [label("Horizontal axis", "xlabel"), label("Vertical axis", "ylabel")];
     this.range.type = "range"; this.range.oninput = () => this.put(axisOption(host.src(), "xmax", this.range.value));
     const add = (coords: boolean) => () => { this.put(addSeries(host.src(), coords)); this.sync(); [...this.lines.querySelectorAll<HTMLElement>(".line")].at(-1)?.querySelector<HTMLElement>(".points input, .body textarea")?.focus({ preventScroll: true }); };
     this.dom.append(...(this.caption ? [row("Caption", this.caption.dom)] : []), el("div", "pair", ...this.axes.map((a) => a.dom)), this.lines, el("p", "adds", act("Add points", add(true)), act("Add a formula", add(false))), el("label", "p-row", this.far, this.range), this.grid.dom);
@@ -295,16 +295,16 @@ export class GraphForm implements Form {
   private line(k: number, more: boolean): HTMLElement {
     const host = this.host, now = () => readPlot(host.src())?.series[k], coords = !!now()?.coords, key = el("span", `swatch c${Math.min(k, 3)}`), bad = el("p", "p-note");
     const name = field("Name", () => words(now()?.name ?? ""), (t) => this.put(setLegend(host.src(), k, latex(t))), "half");
-    const show = check("Show", (yes) => this.put(seriesOption(host.src(), k, "draw", yes ? null : "none"))), join = check("Joined up", (yes) => this.put(seriesOption(host.src(), k, "only marks", yes ? null : "")));
+    const show = check("Show", (yes) => this.put(seriesOption(host.src(), k, "draw", yes ? null : "none"))), join = check("Join the points", (yes) => this.put(seriesOption(host.src(), k, "only marks", yes ? null : "")));
     const body = el("textarea"), points = new Points((w) => this.put(setPairs(host.src(), k, w)), (rows) => this.columns(k, rows)), hold = (t: string) => { bad.textContent = t; bad.classList.toggle("bad", !!t); };
     body.rows = 1; body.spellcheck = false;
     const box = el("section", "line", el("div", "line-top", key, name.dom, ...(more ? [act("Remove", () => this.put(dropSeries(host.src(), k)))] : [])));
     if (coords) {
       box.append(points.dom);
-      this.syncs.push((p, s) => points.set(pairsOf(s, p.series[k]).map((x) => [x.x, x.y]), words(p.xlabel ?? "") || "Across", words(p.ylabel ?? "") || "Up"));
+      this.syncs.push((p, s) => points.set(pairsOf(s, p.series[k]).map((x) => [x.x, x.y]), words(p.xlabel ?? "") || "x", words(p.ylabel ?? "") || "y"));
     } else {
-      const range = field("Drawn from", () => (now()?.domain ?? "").replace(":", " to "), (t) => { const m = /^\s*(-?[\d.]+)\s*(?:to|:|–)\s*(-?[\d.]+)\s*$/.exec(t); if (m && Number(m[1]) < Number(m[2])) this.put(seriesOption(host.src(), k, "domain", `${m[1]}:${m[2]}`)); }, "half");
-      body.oninput = () => { const f = formula(body.value); hold(f ? (/sin|cos|tan/.test(body.value) ? "Angles are in degrees." : "") : "Not finished, or not understood. Try x^2 / 10"); bad.classList.toggle("bad", !f); if (f) this.put(setBody(host.src(), k, body.value.trim())); };
+      const range = field("Range", () => (now()?.domain ?? "").replace(":", " to "), (t) => { const m = /^\s*(-?[\d.]+)\s*(?:to|:|–)\s*(-?[\d.]+)\s*$/.exec(t); if (m && Number(m[1]) < Number(m[2])) this.put(seriesOption(host.src(), k, "domain", `${m[1]}:${m[2]}`)); }, "half");
+      body.oninput = () => { const f = formula(body.value); hold(f ? (/sin|cos|tan/.test(body.value) ? "Angles are in degrees." : "") : "Couldn’t read this formula. Try x^2 / 10"); bad.classList.toggle("bad", !f); if (f) this.put(setBody(host.src(), k, body.value.trim())); };
       box.append(el("div", "pair", el("label", "f body half", el("span", "", "Formula in x"), body), range.dom));
       this.syncs.push((p, s) => { const q = p.series[k]; if (document.activeElement !== body) { body.value = s.slice(q.body.from, q.body.to).trim(); hold(""); } range.sync(); });
     }
@@ -324,7 +324,7 @@ export class RefForm implements Form {
   readonly dom = el("div", "form ref-form");
   private list: Chooser;
   constructor(private host: Host, shop: Shop, done: (t: Target) => void) {
-    this.list = targetList({ doc: () => host.doc(), text: () => shop.text(), here: () => host.at(), now: () => this.keys(), done, foot: "Pick what this should point at" });
+    this.list = targetList({ doc: () => host.doc(), text: () => shop.text(), here: () => host.at(), now: () => this.keys(), done, foot: "Choose what to refer to" });
     this.dom.append(this.list.dom);
   }
   private keys() { return /\{([^}]*)\}\s*$/.exec(this.host.src())?.[1].split(",").map((k) => k.trim()) ?? []; }

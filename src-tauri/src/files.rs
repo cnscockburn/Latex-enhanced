@@ -122,7 +122,7 @@ pub fn remember(app: AppHandle, dir: String, root: String) -> Res<()> {
     list.retain(|r| r.dir != dir || r.root != root);
     list.insert(0, Recent { dir, root, when: SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64) });
     list.truncate(12);
-    let at = store(&app).ok_or("nowhere to keep settings")?;
+    let at = store(&app).ok_or("the settings folder couldn’t be found")?;
     fs::create_dir_all(at.parent().unwrap()).map_err(told)?;
     put(&at, &serde_json::to_vec_pretty(&*list).map_err(|e| e.to_string())?)
 }
