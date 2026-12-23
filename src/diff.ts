@@ -37,7 +37,7 @@ export function runs(a: string[], b: string[], most = 2500): { s: -1 | 0 | 1; n:
   return out;
 }
 // Maths and commands with their settings stay whole, so each piece can be typeset.
-const WORD = /(?<!\\)%[^\n]*|\$(?:\\.|[^$\\])+\$|\\[a-zA-Z]+\*?(?:\[[^\]\n]*\])*(?:\{(?:[^{}]|\{[^{}]*\})*\})*|\\[^a-zA-Z]|\n[ \t]*\n\s*|\s+|[\p{L}\p{N}]+(?:['’-][\p{L}\p{N}]+)*|./gsu;
+export const WORD = /(?<!\\)%[^\n]*|\$(?:\\.|[^$\\])+\$|\\[a-zA-Z]+\*?(?:\[[^\]\n]*\])*(?:\{(?:[^{}]|\{[^{}]*\})*\})*|\\[^a-zA-Z]|\n[ \t]*\n\s*|\s+|[\p{L}\p{N}]+(?:['’-][\p{L}\p{N}]+)*|./gsu;
 const BREAK = /\n[ \t]*\n/;
 const same = (w: string) => (/^\s+$/.test(w) ? (BREAK.test(w) ? "\n\n" : " ") : w);
 

@@ -53,7 +53,9 @@ export class LookSheet extends Sheet {
   private draw() {
     const s = this.get(), put = (x: Partial<Looks>, name: string) => { this.set(x); this.draw(); this.box.querySelector<HTMLElement>(`[data-k="${CSS.escape(name)}"]`)?.focus(); };
     const one = (label: string, list: [string, Partial<Looks>, boolean][]) => {
-      const g = el("div", "seg", ...list.map(([name, x, on]) => { const b = button("", () => put(x, `${label}${name}`), name); b.dataset.k = `${label}${name}`; b.setAttribute("role", "radio"); b.setAttribute("aria-checked", String(on)); return b; }));
+      const g = el("div", "seg", ...list.map(([name, x, on]) => { const b = button("", () => put(x, `${label}${name}`), name); b.dataset.k = `${label}${name}`; b.setAttribute("role", "radio"); b.setAttribute("aria-checked", String(on)); b.tabIndex = on ? 0 : -1; return b; }));
+      // One stop for Tab, and arrow keys between the choices.
+      g.onkeydown = (e) => { const by = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key]; if (!by) return; e.preventDefault(); e.stopPropagation(); const all = [...g.children] as HTMLElement[]; all[(all.indexOf(document.activeElement as HTMLElement) + by + all.length) % all.length].click(); };
       g.setAttribute("role", "radiogroup"); g.setAttribute("aria-label", label); return el("div", "l-row", el("span", "", label), g);
     };
     const size = el("input"); size.type = "range"; size.min = "15"; size.max = "28"; size.value = String(s.size); size.setAttribute("aria-label", "Text size"); size.oninput = () => this.set({ size: Number(size.value) });

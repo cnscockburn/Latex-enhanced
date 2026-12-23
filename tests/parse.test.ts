@@ -1,6 +1,7 @@
 import raw from "../src/sample.tex?raw";
 import { describe, expect, it } from "vitest";
 import { closeBrace, parse, regionAt } from "../src/parse";
+import { spoken } from "../src/render";
 
 const sample = raw.replace(/\r\n/g, "\n");
 const body = (s: string) => `\\begin{document}\n${s}\n\\end{document}\n`;
@@ -65,4 +66,11 @@ describe("awkward input", () => {
     const d = parse(sample);
     expect(d.regions[regionAt(d, sample.indexOf("Range of validity"))].num).toBe("2.2.1");
   });
+});
+
+it("reads maths aloud as it is written", () => {
+  const say = (src: string) => { const d = parse(`\\begin{document}\nSee ${src}\n\\end{document}`), o = d.objs.find((x) => x.kind === "math" || x.kind === "display")!; return spoken(o, src); };
+  expect(say("$x^2$")).toBe("Inline maths: x^2");
+  expect(say("\\(\\phi\\)")).toBe("Inline maths: \\phi");
+  expect(say("\\[ a = b \\]")).toMatch(/^Equation[^:]*: a = b$/);
 });

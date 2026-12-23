@@ -256,6 +256,12 @@ function floatNode(o: Obj, src: string, d: Doc): HTMLElement {
 }
 
 const NAMES: Record<Obj["kind"], string> = { math: "Inline maths", display: "Equation", cite: "Citation", ref: "Cross-reference", figure: "Figure", table: "Table", title: "Title", preamble: "Document setup", refs: "References", note: "Footnote", macro: "Macro" };
+/** How an element is read aloud. Maths is given as it is written, since that is how its author knows it. */
+export function spoken(o: Obj, src: string): string {
+  if (o.kind !== "math" && o.kind !== "display") return objName(o);
+  const t = src.replace(/(?<!\\)%[^\n]*/g, "").replace(/\\label\{[^}]*\}/g, "").replace(/^\s*(?:\$\$?|\\[([]|\\begin\{[a-z]+\*?\})|(?:\$\$?|\\[)\]]|\\end\{[a-z]+\*?\})\s*$/g, "").replace(/\s+/g, " ").trim();
+  return t ? `${objName(o)}: ${t.length > 400 ? `${t.slice(0, 400)}…` : t}` : objName(o);
+}
 export const objName = (o: Obj) => NAMES[o.kind] + (o.num && o.kind !== "title" ? ` ${o.num}` : "");
 
 /** Author names, and affiliations, from the many ways templates write them. Thanks notes stay in the source. */
@@ -330,8 +336,9 @@ export function drawObj(o: Obj, src: string, d: Doc, field: (f: string) => strin
       break;
     }
   }
-  n.setAttribute("role", o.kind === "refs" ? "group" : "button");
-  n.setAttribute("aria-label", o.kind === "cite" || o.kind === "ref" ? `${NAMES[o.kind]} ${n.textContent}` : objName(o));
+  // A button's insides are never read out, so anything with words in it is a group.
+  n.setAttribute("role", ["refs", "table", "figure", "title"].includes(o.kind) ? "group" : "button");
+  n.setAttribute("aria-label", o.kind === "cite" || o.kind === "ref" ? `${NAMES[o.kind]} ${n.textContent}` : spoken(o, src));
   return n;
 }
 

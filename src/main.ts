@@ -24,8 +24,8 @@ import { browserShelf, differs, Keeper, offer, readCopy } from "./spare";
 import { dropWord, howMany, nextSlip, openAt, ownWords, speak, speaking, spelling, useWords, type Speech } from "./spell";
 import { Pages } from "./pages";
 import { engineOf } from "./texlog";
-import { Versions } from "./versions";
-import { ago, needsTrust, type Version } from "./git";
+import { Versions, type Desk } from "./versions";
+import { needsTrust, since, type Version } from "./git";
 import { askFolder, canMake, decode, newFolder, download, encode, idOf, open, recents, remember, save, type Opened, type Place, type Recent } from "./file";
 import { forget, gallery, keepPicture, lost, prepare, refreshPictures, setFolder } from "./images";
 import { Library, type Shelf } from "./library";
@@ -38,6 +38,7 @@ import { peek } from "./peek";
 import { reference } from "./bib";
 import { countWords, survey } from "./survey";
 import { typing } from "./typing";
+import { passageAt } from "./trace";
 import { add, headingAt, linked, move, nameFor, pathFor, placeOf, split, supply, takeOut, type Spot } from "./arrange";
 import { slug, unique } from "./elements";
 import type { Change } from "./plot";
@@ -119,7 +120,7 @@ async function recover() {
   // Without a folder, a paper is known only by its name, and this may be another one.
   if (!at.place && files.some((f) => f.moved)) return;
   if (!files.length) { keeper.own(); void keeper.drop(); return; }
-  const yes = await offer(files, ago(c.when).toLowerCase(), view.state.field(model).doc);
+  const yes = await offer(files, since(c.when), view.state.field(model).doc);
   keeper.own();
   if (!yes) { void keeper.drop(); return; }
   const mine = new Map(files.map((f) => [f.path, new TextEncoder().encode(f.now)])), root = mine.get(at.root) ?? encode(at.parts.get(at.root)!.text, plain);
@@ -165,7 +166,7 @@ async function load(root: string, bytes: Uint8Array, place: Place | null, handle
   { const w = words(); begun = w.body + w.abstract; }
   refresh(true); tally();
   if (place) void Promise.resolve(remember(place, root)).catch(() => {});
-  drawn = true; dressUp(); pages.fresh();
+  drawn = true; dressUp(); pages.fresh(); looked = 0; void newsOf(true);
   keeper.use(shelfOf(paper)); void recover().catch((e) => say(`The copy from last time couldn’t be read: ${(e as Error).message}`, true));
 }
 /** Reads the paper from disk again, without losing your place in it. */
@@ -533,7 +534,7 @@ function commands(): Item[] {
     next("Send to a journal", undefined, () => void attempt(sendPaper)),
     next("Pictures", undefined, () => void library.show(shelf)),
     next("Parts: see and arrange sections and files", undefined, showMap),
-    ...(paper.place?.git ? [next("Changes: commit, history, pull and push", "Ctrl Shift G", showChanges)] : []),
+    ...(paper.place?.git ? [next("Changes: commit, history, pull and push", "Ctrl Shift G", showChanges), next("How this passage changed: history of a paragraph", "Ctrl Shift H", showPast)] : []),
     next("How it looks: theme, text size, focus", undefined, () => looks.show(null)),
     { group: "Paper", name: "Word count: section, paper, and what to leave out", deep: true, run: () => counter.show(settings.count ? countEl : null) },
     { group: "Paper", name: "Save the PDF export", title: () => document.createTextNode("Save the PDF"), deep: true, run: () => void attempt(savePdf) },
@@ -651,21 +652,44 @@ async function watchPictures() {
   say(n.length === 1 ? `${n[0].split("/").pop()} updated` : `${n.length} pictures updated`);
 }
 setInterval(() => void watchPictures(), 3000);
-addEventListener("focus", () => { void watchPictures(); void catchUp().catch(() => {}); });
+addEventListener("focus", () => { void watchPictures(); void catchUp().catch(() => {}); void newsOf(true); });
 // --- versions ---
-const versions = new Versions(() => view.focus());
-function showChanges() {
-  const git = paper.place?.git;
-  if (!git) return;
-  void versions.show(() => {
-    const text = view.state.doc.toString(), { doc } = view.state.field(model), texts = takeApart(paper.root, text), base = baseOf(), moved = new Set([...paper.past, ...paper.renames].flatMap((r) => [r.from, r.to]));
-    return {
-      git, name: paper.place!.name, doc, texts, unsaved: dirty ? changed().map(([p]) => p) : [], read: (p) => paper.place!.read(p),
-      ours: (p) => texts.has(p) || paper.gone.has(p) || moved.has(p) || p === ".gitignore" || (/\.(pdf|png|jpe?g)$/i.test(p) && p.startsWith(base) && usesOf(text, p.slice(base.length), doc.graphics).length > 0),
-      save: async () => { await saveFile(); return !dirty; }, reload, bringBack: (v) => attempt(() => bringBack(v)),
-      goTo: (path, near) => { const d = view.state.field(model).doc, from = [...d.files, ...d.tails].find((f) => f.path === path)?.open ?? 0, at = view.state.doc.toString().indexOf(near, from); touched = true; view.focus(); if (at >= 0) view.dispatch({ selection: { anchor: at }, effects: EditorView.scrollIntoView(at, { y: "center" }) }); },
-    };
-  });
+const versions = new Versions(() => { view.focus(); void newsOf(); }), behindEl = document.querySelector<HTMLElement>("#behind")!;
+behindEl.onclick = showChanges;
+/** Says, quietly, when others have sent something. The app only looks by itself once you have pulled or pushed this paper from here. */
+const sharedKey = () => `shared:${paper.place ? idOf(paper.place, paper.root) : ""}`;
+let looked = 0;
+async function newsOf(look = false) {
+  const at = paper, git = at.place?.git;
+  behindEl.hidden = true;
+  if (!git || !localStorage.getItem(sharedKey())) return;
+  if (look && Date.now() - looked > 5 * 60e3 && !versions.open) { looked = Date.now(); await git.fetch(true).catch(() => { /* offline, or a sign-in is needed: Pull will say so */ }); }
+  const n = (await git.status().catch(() => null))?.behind ?? 0;
+  if (paper !== at) return;
+  behindEl.hidden = !n; behindEl.textContent = n ? `${n} to pull` : "";
+  behindEl.setAttribute("aria-label", `${n} ${n === 1 ? "commit" : "commits"} from others to pull. Open Changes`); behindEl.title = "Others have sent changes to this paper";
+}
+setInterval(() => { if (!document.hidden) void newsOf(true); }, 10 * 60e3);
+function showChanges() { if (paper.place?.git) void versions.show(desk); }
+/** How the paragraph you are in, or the ones you selected, came to say what they say. */
+function showPast() {
+  const s = view.state.doc.toString(), { from, to } = view.state.selection.main, p = passageAt(s, from, to), { doc } = view.state.field(model);
+  if (!paper.place?.git) return;
+  if (!p || p.from < doc.bodyFrom) { say("Put the cursor in a paragraph first"); return; }
+  void versions.story(desk, { text: s.slice(p.from, p.to), path: fileAt(doc, p.from) ?? paper.root, use: (was) => {
+    view.dispatch({ changes: { from: p.from, to: p.to, insert: was }, selection: { anchor: p.from }, effects: EditorView.scrollIntoView(p.from, { y: "center" }), userEvent: "arrange" });
+    say("The older wording is back. Undo returns");
+  } });
+}
+function desk(): Desk {
+  const git = paper.place!.git!, text = view.state.doc.toString(), { doc } = view.state.field(model), texts = takeApart(paper.root, text), base = baseOf(), moved = new Set([...paper.past, ...paper.renames].flatMap((r) => [r.from, r.to]));
+  return {
+    git, name: paper.place!.name, doc, texts, unsaved: dirty ? changed().map(([p]) => p) : [], read: (p) => paper.place!.read(p),
+    ours: (p) => texts.has(p) || paper.gone.has(p) || moved.has(p) || p === ".gitignore" || (/\.(pdf|png|jpe?g)$/i.test(p) && p.startsWith(base) && usesOf(text, p.slice(base.length), doc.graphics).length > 0),
+    save: async () => { await saveFile(); return !dirty; }, reload, bringBack: (v) => attempt(() => bringBack(v)),
+    goTo: (path, near) => { const d = view.state.field(model).doc, from = [...d.files, ...d.tails].find((f) => f.path === path)?.open ?? 0, at = view.state.doc.toString().indexOf(near, from); touched = true; view.focus(); if (at >= 0) view.dispatch({ selection: { anchor: at }, effects: EditorView.scrollIntoView(at, { y: "center" }) }); },
+    shared: () => { try { localStorage.setItem(sharedKey(), "1"); } catch { /* private window */ } looked = Date.now(); },
+  };
 }
 /** Puts the paper back as it was in an earlier version. It is an ordinary edit: undo returns, and nothing on disk changes until you save. */
 async function bringBack(v: Version) {
@@ -673,7 +697,7 @@ async function bringBack(v: Version) {
   if (!root) throw new Error(`${at.root} wasn’t in that version`);
   const p = await assemble(at.root, lf(root), { read: async (q) => { const b = await git.blob(v.id, q); return b && lf(b); } });
   if (!(await become(p, at))) { if (paper === at) say("The paper is already as it was then"); return; }
-  say(`Back to ${ago(v.when).toLowerCase()}. Undo returns; save to keep it.`);
+  say(`Back to ${since(v.when)}. Undo returns; save to keep it.`);
 }
 const inPaper = () => new Set(takeApart(paper.root, view.state.doc.toString()).keys());
 function scene(): Scene {
@@ -753,7 +777,7 @@ function paperMenu() {
   const { doc } = view.state.field(model), text = view.state.doc.toString(), t = doc.fields.get("title"), title = t && text.slice(t.from, t.to).trim(), git = paper.place?.git;
   const some = (n: number, one: string, more = `${one}s`) => (n ? `${n} ${n === 1 ? one : more}` : ""), files = doc.files.length + doc.tails.length + 1, heads = doc.regions.filter((r) => r.level === 1).length;
   const trouble = pages.problems.filter((p) => p.kind !== "look").length, row = (name: string, run: () => void, now?: Row["now"], hint?: string): Row => ({ name, run, now, hint });
-  const changes = git?.status().then((s) => (!s ? "Not tracked yet" : s.files.length ? `${some(s.files.length, "file")} changed` : s.ahead ? `${some(s.ahead, "version")} to send` : "Up to date")).catch((e) => (needsTrust(e) ? "Needs your trust" : ""));
+  const changes = git?.status().then((s) => (!s ? "Not tracked yet" : s.behind ? `${s.behind} to pull` : s.files.length ? `${some(s.files.length, "file")} changed` : s.ahead ? `${some(s.ahead, "commit")} to push` : "Up to date")).catch((e) => (needsTrust(e) ? "Needs your trust" : ""));
   paperBox.show(document.querySelector<HTMLElement>("#paper")!, {
     title: title ? richText(title, doc) : document.createTextNode("Untitled paper"), where: paper.place ? `${paper.place.name} / ${paper.root}` : paper.root, state: dirty ? "Not saved yet" : paper.place ? "Saved" : "",
     groups: [
@@ -788,6 +812,7 @@ addEventListener("keydown", (e) => {
     if (k === "enter" && (e.target as Element).closest?.(".panel, .pop, dialog") || document.querySelector("dialog[open]")) { if (k === "p") e.preventDefault(); return; }
     e.preventDefault(); e.stopPropagation(); showPages(); return;
   }
+  if (k === "h" && e.shiftKey) { e.preventDefault(); if (!document.querySelector("dialog[open]")) showPast(); return; }
   if (k === "f" || k === "h") { e.preventDefault(); if (!e.shiftKey && !document.querySelector("dialog[open]")) finder.show(k === "h"); return; }
   if (k === "k") showCommands(); else if (k === "s") void saveFile(e.shiftKey); else if (k === "o") void attempt(e.shiftKey ? openFolder : openFile); else if (k === "n" && inApp && !e.shiftKey) starter.show(); else if (k === "g" && e.shiftKey && paper.place?.git) showChanges(); else return;
   e.preventDefault();
