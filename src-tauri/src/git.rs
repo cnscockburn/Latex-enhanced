@@ -147,7 +147,7 @@ pub fn git_init(app: AppHandle, dir: String) -> Res<()> {
 #[tauri::command(async)]
 pub fn git_identity(app: AppHandle, dir: String, name: String, email: String) -> Res<()> {
     let d = safe(&app, &dir)?;
-    if name.trim().is_empty() || email.trim().is_empty() || name.starts_with('-') || email.starts_with('-') { return Err("Both are needed".into()); }
+    if name.trim().is_empty() || email.trim().is_empty() || name.starts_with('-') || email.starts_with('-') { return Err("Enter a name and an email address".into()); }
     must(&d, &["config", "--local", "user.name", name.trim()], None)?;
     must(&d, &["config", "--local", "user.email", email.trim()], None).map(|_| ())
 }
@@ -195,7 +195,7 @@ fn milestones(d: &Path) -> Res<Vec<Milestone>> {
 pub fn git_milestones(app: AppHandle, dir: String) -> Res<Vec<Milestone>> { milestones(&safe(&app, &dir)?) }
 fn mark(d: &Path, rev: &str, name: &str) -> Res<()> {
     let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
-    if name.is_empty() || name.chars().count() > 80 { return Err("Give it a short name".into()); }
+    if name.is_empty() || name.chars().count() > 80 { return Err("Enter a short name".into()); }
     let key = name.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|x| !x.is_empty()).collect::<Vec<_>>().join("-");
     if key.is_empty() { return Err("Use letters or numbers in the name".into()); }
     if milestones(d)?.iter().any(|m| m.key == key) { return Err("There’s already a milestone with that name".into()); }
@@ -222,7 +222,7 @@ pub struct Choice { path: String, text: Option<String>, theirs: bool }
 
 /// Starts bringing in what others have sent. True if git could do it all; otherwise the merge is left open, for `merge` or `join` to finish or undo.
 fn begin(d: &Path, from: &str, commit: bool) -> Res<bool> {
-    if git(d, &["rev-parse", "-q", "--verify", "MERGE_HEAD"], None)?.ok { return Err("A merge begun elsewhere isn’t finished. Finish it there first.".into()); }
+    if git(d, &["rev-parse", "-q", "--verify", "MERGE_HEAD"], None)?.ok { return Err("A merge started in another program isn’t finished. Finish it there first.".into()); }
     let o = git(d, &["-c", "merge.autostash=false", "merge", if commit { "--commit" } else { "--no-commit" }, "--no-edit", "--quiet", from], None)?;
     if o.ok { return Ok(true); }
     if git(d, &["rev-parse", "-q", "--verify", "MERGE_HEAD"], None)?.ok { Ok(false) } else { Err(if o.err.is_empty() { o.text() } else { o.err }) }
@@ -259,8 +259,8 @@ pub fn git_merge(app: AppHandle, dir: String) -> Res<Option<Clash>> { merge(&saf
 /// Finishes a clash with what the person chose for every file. If anything has moved on since, or anything fails, all is put back.
 fn join(d: &Path, ours: &str, theirs: &str, choices: &[Choice]) -> Res<()> {
     for c in choices { relative(&c.path)?; }
-    if must(d, &["rev-parse", "HEAD"], None)?.text() != ours || must(d, &["rev-parse", "@{u}"], None)?.text() != theirs { return Err("The paper has moved on since you started choosing. Pull again to see what’s different now.".into()); }
-    if begin(d, hash(theirs)?, false)? { must(d, &["merge", "--abort"], None)?; return Err("There was nothing to choose between after all. Pull again.".into()); }
+    if must(d, &["rev-parse", "HEAD"], None)?.text() != ours || must(d, &["rev-parse", "@{u}"], None)?.text() != theirs { return Err("The paper has changed since you pulled. Pull again to see the latest.".into()); }
+    if begin(d, hash(theirs)?, false)? { must(d, &["merge", "--abort"], None)?; return Err("There is nothing left to decide. Pull again.".into()); }
     let done = settle(d, theirs, choices);
     if done.is_err() { must(d, &["merge", "--abort"], None)?; }
     done
@@ -275,14 +275,14 @@ fn settle(d: &Path, theirs: &str, choices: &[Choice]) -> Res<()> {
         let (mode, _, had) = (parts.next().unwrap_or_default(), parts.next(), parts.next().unwrap_or_default());
         if c.text.is_none() && entry.is_empty() { must(d, &["rm", "--quiet", "--force", "--", p], None)?; continue; }
         let mode = if entry.is_empty() { "100644" } else { mode };
-        if !mode.starts_with("100") { return Err(format!("{p} isn’t an ordinary file, so it can’t be settled here")); }
+        if !mode.starts_with("100") { return Err(format!("{p} isn’t an ordinary file, so it can’t be merged here")); }
         let made;
         let blob = if let Some(t) = &c.text { made = must(d, &["hash-object", "-w", "--no-filters", "--stdin"], Some(t))?.text(); made.as_str() } else { had };
         must(d, &["update-index", "--add", "--cacheinfo", &format!("{mode},{blob},{}{p}", ask(d, &["rev-parse", "--show-prefix"])?.unwrap_or_default())], None)?;
         // Git writes the file itself, so it keeps the line endings this computer uses and never follows a link out of the folder.
         must(d, &["checkout-index", "--force", "--", p], None)?;
     }
-    must(d, &["commit", "--quiet", "--cleanup=whitespace", "-F", "-"], Some("Join changes made at the same time")).map(|_| ())
+    must(d, &["commit", "--quiet", "--cleanup=whitespace", "-F", "-"], Some("Merge changes made at the same time")).map(|_| ())
 }
 #[tauri::command(async)]
 pub fn git_join(app: AppHandle, dir: String, ours: String, theirs: String, choices: Vec<Choice>) -> Res<()> { join(&safe(&app, &dir)?, &ours, &theirs, &choices) }

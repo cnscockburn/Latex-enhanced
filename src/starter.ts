@@ -29,7 +29,7 @@ export class Starter {
     const list = templates.filter((t) => this.folders() || t.files.length === 1), groups = [...new Set(list.map((t) => t.group))];
     if (!list.includes(this.on)) this.on = list[0];
     this.wall.replaceChildren(...groups.flatMap((g) => [el("h3", "", g), el("div", "shelf", ...list.filter((t) => t.group === g).map((t) => this.page(t)))]));
-    this.box.replaceChildren(el("div", "map-in", el("header", "", el("div", "", el("h2", "", "Start a new paper"), el("p", "", "These are the printed pages, shown with example text.")), el("div", "map-do", button("act", () => { this.box.close(); this.back(); }, "Close"))), el("div", "lib-body", this.wall, this.side)));
+    this.box.replaceChildren(el("div", "map-in", el("header", "", el("div", "", el("h2", "", "Start a new paper"), el("p", "", "The finished pages, shown with example text.")), el("div", "map-do", button("act", () => { this.box.close(); this.back(); }, "Close"))), el("div", "lib-body", this.wall, this.side)));
     this.tell(); this.box.showModal(); this.wall.querySelector<HTMLElement>("[aria-pressed=true]")?.focus();
   }
   private page(t: Template) {
@@ -39,10 +39,10 @@ export class Starter {
     b.ondblclick = () => this.title.focus();
     return b;
   }
-  private where() { this.said.className = "quiet"; this.said.textContent = this.folders() ? `Kept in a new folder called ${folderFor(this.title.value)}` : "Save it when you’re ready"; }
+  private where() { this.said.className = "quiet"; this.said.textContent = this.folders() ? `Saved in a new folder called ${folderFor(this.title.value)}` : "Save it when you’re ready"; }
   private tell() {
     const t = this.on, field = (name: string, i: HTMLInputElement) => el("label", "f lib-name", el("span", "", name), i);
-    const pages = el("div", `proofs${t.pages.length > 1 ? " two" : ""}`, ...t.pages.map((p, n) => { const i = el("img"); i.src = p; i.alt = `${t.name}, ${n ? "a page inside" : "first page"}`; return i; }));
+    const pages = el("div", `proofs${t.pages.length > 1 ? " two" : ""}`, ...t.pages.map((p, n) => { const i = el("img"); i.src = p; i.alt = `${t.name}, ${n ? "inside page" : "first page"}`; return i; }));
     this.title.placeholder = t.sample;
     this.side.replaceChildren(pages, el("p", "t-head", t.name), el("p", "about", t.about), field(t.title, this.title), field("Your name", this.author), el("label", "check", this.example, "Start with the example text"), button("act r-go", () => void this.go(), this.folders() ? "Choose where to keep it" : "Start writing"), this.said);
     this.where();

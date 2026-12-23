@@ -103,7 +103,7 @@ export class Panel {
     }
     const flip = el("button", "act", this.code ? "Show as a form" : "Show as code");
     flip.type = "button"; flip.onclick = () => { this.code = !this.code; this.build(this.main.state.field(model).session!); this.focus(); };
-    const more = el("button", "act", "Add or remove works");
+    const more = el("button", "act", "Add or remove references");
     more.type = "button"; more.onclick = () => this.desk.works(more, this.keys(s), (keys, bib) => {
       const n = this.main.state.field(model).session, src = n && this.main.state.sliceDoc(n.from, n.to), k = (src?.lastIndexOf("{") ?? -1) + 1;
       if (n && src && k && keys.length) { this.apply([...bib, { from: n.from + k, to: n.from + src.lastIndexOf("}"), insert: keys.join(",") }], "input"); this.pick = keys.length - 1; this.focus(); }

@@ -61,7 +61,7 @@ export class Find {
     this.box.setAttribute("role", "search"); this.box.setAttribute("aria-label", "Find and replace");
     this.box.append(
       el("div", "f-top", this.what, button("act", () => this.close(), "Close")), this.to,
-      el("div", "f-opts", pick("case", "Match capitals", "Tell “Skill” and “skill” apart"), pick("whole", "Whole words", "Leave out words that only contain it"), pick("code", "Search the code", "Look at the LaTeX itself, instead of the words you see")),
+      el("div", "f-opts", pick("case", "Match capitals", "Treat “Skill” and “skill” as different words"), pick("whole", "Whole words", "Skip words that only contain it"), pick("code", "Search the code", "Search the LaTeX source instead of the displayed text")),
       el("div", "f-bar", this.news, el("span", "f-step", this.arrow(-1), this.arrow(1))), this.swaps, this.list);
     this.dom.hidden = true; this.dom.append(this.box);
     this.box.onkeydown = (e) => {
@@ -159,19 +159,19 @@ export class Find {
     this.list.replaceChildren(...[...groups].map(([k, is]) => {
       const total = this.hits.filter((h) => this.place(h) === k).length;
       const all = el("input"), free = this.hits.flatMap((h, i) => (this.place(h) === k && !h.fixed ? [i] : [])), on = free.filter((i) => !this.off.has(i)).length;
-      all.type = "checkbox"; all.checked = on > 0; all.indeterminate = on > 0 && on < free.length; all.setAttribute("aria-label", "Replace every one here");
+      all.type = "checkbox"; all.checked = on > 0; all.indeterminate = on > 0 && on < free.length; all.setAttribute("aria-label", "Replace all in this section");
       all.onchange = () => { for (const i of free) if (on) this.off.add(i); else this.off.delete(i); this.keep(); const y = this.list.scrollTop, g = [...groups.keys()].indexOf(k); this.draw(); this.list.scrollTop = y; this.list.querySelectorAll<HTMLInputElement>("h3 input")[g]?.focus({ preventScroll: true }); };
       return el("div", "f-group", el("h3", "", ...(replacing ? [all] : []), el("span", "f-name", ...this.heading(k)), el("span", "f-n", String(total))), ...is.map((i) => {
         const h = this.hits[i], row = button("f-hit", () => { this.go(i); }, el("span", "", h.before.length > 26 ? `…${h.before.slice(-26).replace(/^\S*\s/, "")}` : h.before), ...(replacing && !h.fixed && !this.off.has(i) ? [el("del", "", h.found), el("ins", "", swap(h, q, to))] : [el("mark", "", h.found)]), el("span", "", h.after.length > 56 ? `${h.after.slice(0, 56).replace(/[\s…]*[^\s…]*[\s…]*$/, "")}…` : h.after), ...(KIND[h.where] ? [el("span", "f-kind", KIND[h.where]!)] : []));
         row.dataset.i = String(i);
         if (!replacing) return row;
-        const c = el("input"); c.type = "checkbox"; c.checked = !h.fixed && !this.off.has(i); c.disabled = h.fixed; c.setAttribute("aria-label", `Replace ${h.before.slice(-20)}${h.found}${h.after.slice(0, 20)}`); if (h.fixed) c.title = "This is part of a command, so it can’t be changed by itself";
+        const c = el("input"); c.type = "checkbox"; c.checked = !h.fixed && !this.off.has(i); c.disabled = h.fixed; c.setAttribute("aria-label", `Replace ${h.before.slice(-20)}${h.found}${h.after.slice(0, 20)}`); if (h.fixed) c.title = "This is part of a command, so it can’t be replaced here";
         c.onchange = () => { if (c.checked) this.off.delete(i); else this.off.add(i); this.keep(); const y = this.list.scrollTop; this.draw(); this.list.scrollTop = y; this.list.querySelectorAll<HTMLInputElement>(".f-row input")[i]?.focus({ preventScroll: true }); };
         return el("div", "f-row", c, row);
       }));
-    }), ...(n > MOST ? [el("p", "quiet f-more", `And ${(n - MOST).toLocaleString("en-GB")} more. Replacing changes those too.`)] : []));
+    }), ...(n > MOST ? [el("p", "quiet f-more", `And ${(n - MOST).toLocaleString("en-GB")} more, which will be replaced too.`)] : []));
     const k = this.chosen().length;
-    this.swaps.replaceChildren(...(n && (replacing || document.activeElement === this.to) ? [Object.assign(button("act r-go", () => this.all(), replacing ? `Replace ${k === n && n > 1 ? "all " : ""}${k.toLocaleString("en-GB")}` : `Delete ${k === n && n > 1 ? "all " : ""}${k.toLocaleString("en-GB")}`), { disabled: !k }), button("act", () => this.one(), "Just this one")] : []));
+    this.swaps.replaceChildren(...(n && (replacing || document.activeElement === this.to) ? [Object.assign(button("act r-go", () => this.all(), replacing ? `Replace ${k === n && n > 1 ? "all " : ""}${k.toLocaleString("en-GB")}` : `Delete ${k === n && n > 1 ? "all " : ""}${k.toLocaleString("en-GB")}`), { disabled: !k }), button("act", () => this.one(), "Only this one")] : []));
     this.mark();
   }
   /** Changes the one you are on, and goes to the next. */
@@ -188,7 +188,7 @@ export class Find {
     const list = this.chosen(), q = this.ask, c = list.flatMap((h) => edits(h, q, this.to.value));
     if (!c.length) return;
     this.apply(c); this.look(true);
-    this.news.textContent = `Replaced ${list.length.toLocaleString("en-GB")}. Undo takes ${list.length === 1 ? "it" : "them all"} back.`;
+    this.news.textContent = `Replaced ${list.length.toLocaleString("en-GB")} ${list.length === 1 ? "match" : "matches"}`;
     this.swaps.replaceChildren(button("act", () => { this.x.touch(); this.view.focus(); undo(this.view); this.look(true); this.what.focus({ preventScroll: true }); }, "Undo"));
   }
   private apply(changes: { from: number; to: number; insert: string }[]) { this.view.dispatch({ changes, annotations: [exact.of(true), isolateHistory.of("full")], userEvent: "replace" }); }

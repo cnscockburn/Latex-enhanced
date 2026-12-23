@@ -11,16 +11,16 @@ const make = (id: string, name: string, group: string, about: string, sample: st
 };
 const P = "Papers", J = "For a journal", O = "Other documents";
 export const templates: Template[] = [
-  make("essay", "Essay", P, "Palatino on one narrow column, with section numbers in the margin. For a paper you want people to enjoy reading.", "On Keeping a Skill"),
-  make("columns", "Two columns", P, "Charter with clean sans headings and a blue rule, like a modern science journal. For a preprint or a conference.", "Practice, Rest and the Shape of Forgetting"),
-  make("classic", "Classic", P, "Latin Modern and wide margins: the familiar look of mathematics and physics. Most journals accept it as it is.", "A Note on Fitting Straight Lines"),
-  make("ieee", "IEEE", J, "The IEEE’s own two-column class, for its journals and transactions.", "Steady Control of an Unsteady System"),
-  make("elsevier", "Elsevier", J, "Elsevier’s own class, set out for review. Its journals change the look when they publish.", "Reaction Rates at Low Temperature"),
+  make("essay", "Essay", P, "One narrow column in Palatino, with section numbers in the margin. For essays and other long reading.", "How Skills Fade Without Practice"),
+  make("columns", "Two columns", P, "Two columns in Charter, with sans serif headings and a blue rule. For preprints and conference papers.", "Spaced Practice and Long-Term Memory"),
+  make("classic", "Classic", P, "Latin Modern with wide margins, the standard LaTeX look. For mathematics and physics.", "Fitting a Line by Least Squares"),
+  make("ieee", "IEEE", J, "The IEEE’s own two-column class, for its journals and transactions.", "Optimal Control of a Linear System"),
+  make("elsevier", "Elsevier", J, "Elsevier’s own class, in its layout for review. The published version will look different.", "Reaction Rates at Low Temperature"),
   make("apa", "APA 7", J, "A manuscript in APA style, double spaced with a title page. For psychology, education and the social sciences.", "Trust in Automated Advice"),
-  make("report", "Report", O, "A full colour title page, then plain pages with a wide left margin. For findings people need to act on.", "Shorter Waits, Better Care"),
-  make("thesis", "Thesis", O, "Large chapter numbers and open lines. Each chapter is a file of its own, so you can rearrange them on the map.", "How Experts Learn to Let Go"),
-  make("notes", "Lecture notes", O, "Libertinus with quiet green labels for theorems, definitions and examples. For teaching, or working something out.", "Notes on Real Analysis"),
-  make("letter", "Letter", O, "One calm page. For a cover letter to an editor, or any letter worth printing.", "Our submission to your journal", "Subject"),
+  make("report", "Report", O, "A full colour title page, then plain pages with a wide left margin. For reports with findings and recommendations.", "Reducing Response Times"),
+  make("thesis", "Thesis", O, "Large chapter numbers and wide line spacing. Each chapter is its own file, so chapters are easy to reorder.", "How Experts Come to Trust Automation"),
+  make("notes", "Lecture notes", O, "Libertinus, with green labels for theorems, definitions and examples. For teaching or study.", "Notes on Real Analysis"),
+  make("letter", "Letter", O, "A single page with your name at the top. For cover letters and other formal letters.", "Our submission to your journal", "Subject"),
 ];
 /** Where the writing starts: the first empty place. */
 export const firstGap = (doc: string) => { const m = /(\\begin\{abstract\}|\\abstract\{)\n(?=\n)|\\(section|chapter)\*?\{[^}\n]*\}\n(\\label\{[^}\n]*\}\n)?\n(?=\n|$|\\chapter|[\ue000-\ue003])|^Dear .*\n\n(?=\n)/m.exec(doc); return m ? m.index + m[0].length : null; };

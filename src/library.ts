@@ -93,14 +93,14 @@ export class Library {
       name.type = "text"; name.value = stem; name.spellcheck = false; name.readOnly = !x.canRename;
       const save = async () => { go.disabled = true; const no = await x.rename(i.name, name.value); if (no) { said.className = "bad"; said.textContent = no; go.disabled = false; name.focus(); return; } this.lit = dir + name.value.trim() + base.slice(stem.length); };
       go.hidden = true;
-      name.oninput = () => { go.hidden = !name.value.trim() || name.value.trim() === stem; said.className = "quiet"; said.textContent = go.hidden ? "" : i.uses.length ? "Changes it everywhere in the paper. If a script makes this picture, change the name there too." : "If a script makes this picture, change the name there too."; };
+      name.oninput = () => { go.hidden = !name.value.trim() || name.value.trim() === stem; said.className = "quiet"; said.textContent = go.hidden ? "" : i.uses.length ? "Every mention in the paper is updated. If a script makes this picture, change the name there too." : "If a script makes this picture, change the name there too."; };
       name.onkeydown = (e) => { if (e.key === "Enter" && !go.hidden) { e.preventDefault(); void save(); } else if (e.key === "Escape" && !go.hidden) { e.preventDefault(); e.stopPropagation(); name.value = stem; name.dispatchEvent(new Event("input")); } };
       kids.push(el("label", "f lib-name", el("span", "", "Name"), name), el("p", "quiet lib-dir", `${dir ? `In ${dir.replace(/\/$/, "")}, ` : ""}${base.split(".").pop()!.toUpperCase()}`), said, go);
     }
     if (i.uses.length) kids.push(el("h3", "", "Used in"), ...i.uses.map((u) => button("lib-use", () => { this.close(); x.goAt(u.at); }, el("b", "", u.label), " ", richText(u.caption, x.doc))));
     const acts = el("p", "lib-acts");
-    if (!i.missing) acts.append(button("act", () => { this.close(); x.put(i.name); }, i.uses.length ? "Put it in again" : "Put in the paper"));
-    if (i.uses.length && x.pictures) { const b = button("act", () => x.swap(i.name, b), i.missing ? "Find another" : "Swap for another"); acts.append(b); }
+    if (!i.missing) acts.append(button("act", () => { this.close(); x.put(i.name); }, i.uses.length ? "Insert again" : "Insert in the paper"));
+    if (i.uses.length && x.pictures) { const b = button("act", () => x.swap(i.name, b), i.missing ? "Choose another picture" : "Replace with another picture"); acts.append(b); }
     this.side.replaceChildren(...kids, acts);
   }
 }

@@ -30,7 +30,7 @@ export class Points {
   private row(x: string, y: string): HTMLElement {
     const box = el("div", "p-line"), both = [x, y].map((v, c) => {
       const i = el("input");
-      i.type = "text"; i.inputMode = "decimal"; i.value = v; i.autocomplete = "off"; i.setAttribute("aria-label", c ? "Up" : "Across"); i.placeholder = v ? "" : "·";
+      i.type = "text"; i.inputMode = "decimal"; i.value = v; i.autocomplete = "off"; i.setAttribute("aria-label", c ? "y" : "x"); i.placeholder = v ? "" : "·";
       i.onfocus = () => i.select();
       i.oninput = () => {
         // There is always one empty line at the end to write the next point on.

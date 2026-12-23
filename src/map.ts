@@ -49,7 +49,7 @@ export class PaperMap {
 
   constructor(private back: () => void) {
     document.body.append(this.box);
-    this.box.setAttribute("aria-label", "The parts of this paper"); this.side.setAttribute("aria-live", "polite");
+    this.box.setAttribute("aria-label", "Structure of this paper"); this.side.setAttribute("aria-live", "polite");
     this.box.addEventListener("cancel", (e) => { if (this.naming) { e.preventDefault(); this.naming = null; this.draw(); } else setTimeout(this.back); });
     this.box.addEventListener("keydown", (e) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z" && !(e.target as Element).matches("input")) { e.preventDefault(); this.x.undo(); return; }
@@ -149,8 +149,8 @@ export class PaperMap {
     if (q.block) { const g = button("m-grip", () => {}); g.tabIndex = -1; g.title = "Drag to move this part"; g.setAttribute("aria-label", `Move ${this.short(i)}`); g.onpointerdown = (e) => this.drag(e, { kind: "row", i }, this.short(i)); row.append(g); }
     row.append(b);
     const acts: HTMLElement[] = [];
-    if (q.part && x.files === true) acts.push(button("act", () => x.split(i), "Give it its own file"));
-    if (q.block && !q.part) acts.push(button("act", () => x.takeOut(i), "Take out"));
+    if (q.part && x.files === true) acts.push(button("act", () => x.split(i), "Move to its own file"));
+    if (q.block && !q.part) acts.push(button("act", () => x.takeOut(i), "Remove from paper"));
     if (q.kind === "missing" && x.files === true && /\.tex$/i.test(q.path)) acts.push(button("act", () => x.supply(q.path), "Create it"));
     if (acts.length) row.append(el("span", `row-do${q.kind === "missing" ? " on" : ""}`, ...acts));
     if (q.kind === "tex" && i < rowsOf(this.a.sheets)) { const p = button("m-plus", () => this.name({ row: i, side: "after" }), icon(PLUS)); p.title = "New section here"; p.setAttribute("aria-label", `New section after ${this.short(i)}`); p.tabIndex = -1; row.append(p); }
@@ -181,10 +181,10 @@ export class PaperMap {
     for (const t of threads) if (t.thing >= 0) pull.set(t.thing, (pull.get(t.thing) ?? 0) + 1);
     const most = [...pull].sort((a, b) => b[1] - a[1]).filter(([, n]) => n > 1).slice(0, 3);
     return [
-      ...(issues.length ? [el("h3", "", some(issues.length, "thing to check", "things to check")), el("div", "t-list", ...this.problems(issues, true))] : threads.length ? [el("h3", "", "Nothing to check"), el("p", "quiet", "Every cross-reference leads somewhere, and every figure and table is mentioned.")] : []),
-      ...(most.length ? [el("h3", "", "Leaned on most"), el("div", "t-list", ...most.map(([k, n]) => this.thing(k, `from ${n} places`)))] : []),
-      ...(alone.length && threads.length ? [el("h3", "", "Not linked to the rest"), el("div", "t-list", ...alone.map(({ q, k }) => button("t-row", () => this.close(() => this.x.go(q)), this.short(k))))] : []),
-      el("p", "quiet", threads.length ? "Point at a part to see what it leans on and what leans on it." : "Cross-references between parts will show here as lines. Type /ref in the text to add one."),
+      ...(issues.length ? [el("h3", "", some(issues.length, "thing to check", "things to check")), el("div", "t-list", ...this.problems(issues, true))] : threads.length ? [el("h3", "", "Nothing to check"), el("p", "quiet", "Every cross-reference has a target, and every figure and table is mentioned.")] : []),
+      ...(most.length ? [el("h3", "", "Referred to most"), el("div", "t-list", ...most.map(([k, n]) => this.thing(k, `from ${n} places`)))] : []),
+      ...(alone.length && threads.length ? [el("h3", "", "No cross-references"), el("div", "t-list", ...alone.map(({ q, k }) => button("t-row", () => this.close(() => this.x.go(q)), this.short(k))))] : []),
+      el("p", "quiet", threads.length ? "Point at a part to see what it refers to, and what refers to it." : "Cross-references between parts appear here as lines. Type /ref in the text to add one."),
     ];
   }
   private thing(k: number, note: string): HTMLElement {
@@ -203,9 +203,9 @@ export class PaperMap {
     const c = cites.filter((z) => z.sheet === i).length;
     return [
       head, ...(mine.length ? [el("div", "t-list warn", ...this.problems(mine, false))] : []),
-      ...(out.size ? [el("h3", "", "Leans on"), el("div", "t-list", ...[...out].sort((a, b) => a[0] - b[0]).map(([k, n]) => this.thing(k, `in ${this.short(things[k].sheet)}${n > 1 ? ` ×${n}` : ""}`)))] : []),
-      ...(own.length ? [el("h3", "", into.length ? "Leaned on by others" : "Its own"), el("div", "t-list", ...own.map(({ t, k }) => { const far = into.filter((z) => z.thing === k).map((z) => z.a); return this.thing(k, far.length ? `from ${tally(far)}` : t.uses.length ? "only from here" : t.typed ? "by a typed number" : "never mentioned"); }))] : []),
-      el("p", "quiet", [!out.size && !into.length ? "Not linked to the rest of the paper by any cross-reference." : "", c ? `${some(c, "citation")}.` : i && q.words > 150 ? "No citations." : ""].filter(Boolean).join(" ")),
+      ...(out.size ? [el("h3", "", "Refers to"), el("div", "t-list", ...[...out].sort((a, b) => a[0] - b[0]).map(([k, n]) => this.thing(k, `in ${this.short(things[k].sheet)}${n > 1 ? ` ×${n}` : ""}`)))] : []),
+      ...(own.length ? [el("h3", "", into.length ? "Referred to from elsewhere" : "Figures, tables and equations here"), el("div", "t-list", ...own.map(({ t, k }) => { const far = into.filter((z) => z.thing === k).map((z) => z.a); return this.thing(k, far.length ? `from ${tally(far)}` : t.uses.length ? "mentioned only here" : t.typed ? "mentioned by a typed number" : "never mentioned"); }))] : []),
+      el("p", "quiet", [!out.size && !into.length ? "No cross-references to or from the rest of the paper." : "", c ? `${some(c, "citation")}.` : i && q.words > 150 ? "No citations." : ""].filter(Boolean).join(" ")),
     ];
   }
 
@@ -274,6 +274,6 @@ export class PaperMap {
     const news = el("span", "news", this.news, ...(this.news && this.canUndo ? [" ", button("act", () => x.undo(), "Undo")] : []));
     news.setAttribute("role", "status");
     const fix = x.files !== true && x.files ? [button("act", () => this.close((x.files as { run(): void }).run), x.files.name)] : [];
-    this.tray.replaceChildren(el("div", "tray-in", el("span", "lead", "Drag in"), chip([icon(PLUS), document.createTextNode("New section")], { kind: "new" }, "New section", "Drag it to where it goes, or click to add it at the end"), ...x.loose.map((p) => chip([el("span", "path", p)], { kind: "file", path: p }, p, "In the folder, but not in the paper. Drag it to where it goes.")), ...fix, news, el("span", "bin", "Drop here to take it out of the paper. The file stays in the folder.")));
+    this.tray.replaceChildren(el("div", "tray-in", el("span", "lead", "Add"), chip([icon(PLUS), document.createTextNode("New section")], { kind: "new" }, "New section", "Drag it to where it goes, or click to add it at the end"), ...x.loose.map((p) => chip([el("span", "path", p)], { kind: "file", path: p }, p, "In the folder, but not in the paper. Drag it to where it goes.")), ...fix, news, el("span", "bin", "Drop here to remove it from the paper. The file stays in the folder.")));
   }
 }

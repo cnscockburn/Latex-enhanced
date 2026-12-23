@@ -180,7 +180,7 @@ export class Adder {
     if (n.added.length) this.shop.say(`Added ${n.added.join(" and ")} to the document setup`);
   }
   things(): Thing[] {
-    const text = this.text(), d = this.doc, W = "Writing", S = "To show", I = "In the sentence", T = "Statements";
+    const text = this.text(), d = this.doc, W = "Text", S = "Maths and figures", I = "Within a sentence", T = "Theorems and proofs";
     const mine = statements(text, d), usual = [["theorem", "Theorem"], ["definition", "Definition"], ["lemma", "Lemma"]].filter(([e]) => !mine.some((s) => s.env === e)).map(([env, name]) => ({ env, name }));
     const env = (e: string, extra: (Change | null)[] = [], packages: string[] = []) => this.put(`\\begin{${e}}\n\n\\end{${e}}`, true, { caret: e.length + 9, extra, packages });
     return [
@@ -214,7 +214,7 @@ export class Adder {
     const data = readTable(html, text);
     if (!data || data[0].length < 2 || data.length < 2) return false;
     this.put(tableOf(data, aligns(data)), true, { packages: ["booktabs"] });
-    if (!sure) this.shop.say("Pasted as a table. Ctrl+Shift+V pastes just its words");
+    if (!sure) this.shop.say("Pasted as a table. To paste plain text, use Ctrl+Shift+V.");
     return true;
   }
   private pickSize() {
@@ -230,14 +230,14 @@ export class Adder {
       if (by) { rows = Math.max(1, Math.min(8, rows + by[0])); cols = Math.max(1, Math.min(8, cols + by[1])); show(); } else if (e.key === "Enter") done(); else return;
       e.preventDefault();
     };
-    dom.onpaste = (e) => { e.preventDefault(); const h = e.clipboardData?.getData("text/html") ?? "", t = e.clipboardData?.getData("text/plain") ?? "", d = readTable(h, t); if (d && d.length > 1 && d[0].length > 1) { this.close(true); this.table(h, t, true); } else { foot.textContent = "That isn’t a table this can read. Copy the cells themselves and try again."; foot.classList.add("bad"); } };
+    dom.onpaste = (e) => { e.preventDefault(); const h = e.clipboardData?.getData("text/html") ?? "", t = e.clipboardData?.getData("text/plain") ?? "", d = readTable(h, t); if (d && d.length > 1 && d[0].length > 1) { this.close(true); this.table(h, t, true); } else { foot.textContent = "Couldn’t read that as a table. Copy the cells and try again."; foot.classList.add("bad"); } };
     this.show("New table", dom, this.caret);
     dom.focus({ preventScroll: true });
   }
   figure(names: string[], caption = "") { this.put(figure(names, caption), true, { packages: ["graphicx"], open: !caption }); }
   /** New pictures: says what they show and what to call them, then puts them in as one figure. */
   keep(files: File[]) {
-    if (!this.shop.keep) { this.shop.say("Open the paper’s folder first, so the picture has somewhere to go.", true); return; }
+    if (!this.shop.keep) { this.shop.say("Open the paper’s folder first, so the picture can be saved there.", true); return; }
     const bad = files.find((f) => !/\.(png|jpe?g|pdf)$/i.test(f.name) && !/^image\/(png|jpeg)$/.test(f.type));
     if (bad) { this.shop.say(`LaTeX can’t use ${bad.name}. Save it as PNG, JPEG or PDF.`, true); return; }
     const many = files.length > 1, stem = files[0].name.replace(/\.\w+$/, ""), ending = /\.\w+$/.exec(files[0].name)?.[0].toLowerCase() ?? ".png";
@@ -245,7 +245,7 @@ export class Adder {
     const dull = /^(image|img|untitled|picture|photo|figure|clipboard|download|screen ?shot|screen_?shot|snip|capture|plot|pasted)?[\s\d_.()-]*(at)?[\s\d_.()-]*([ap]m)?$/i.test(stem) || /^screen ?shot/i.test(stem);
     const urls: string[] = [], shots = el("div", "new-pics", ...files.slice(0, 6).map((f) => { if (/pdf$/i.test(f.type) || /\.pdf$/i.test(f.name)) return el("div", "holder", f.name); const i = el("img"), u = URL.createObjectURL(f); urls.push(u); i.src = u; i.alt = f.name; return i; }));
     const said = el("textarea"), name = el("input"), foot = el("p", "c-foot", "Enter to add. You can change either later."), form = el("form", "link-form pic-new", shots, el("label", "f", el("span", "", many ? "What do they show?" : "What does it show?"), said), ...(many ? [] : [el("label", "f", el("span", "", `File name, ending ${ending}`), name)]), foot);
-    said.rows = 1; name.type = "text"; name.spellcheck = false; name.autocomplete = "off"; name.value = dull ? "" : fileStem(stem); name.placeholder = "Taken from the caption";
+    said.rows = 1; name.type = "text"; name.spellcheck = false; name.autocomplete = "off"; name.value = dull ? "" : fileStem(stem); name.placeholder = "Named from the caption";
     let own = !dull, busy = false;
     said.oninput = () => { if (!own) name.value = fileStem(said.value.toLowerCase().split(/\s+/).filter((w) => !/^(the|a|an|of|and|in|on|for|to|with|by|as|at|is|are|each|its)$/.test(w)).slice(0, 5).join(" ")).slice(0, 48); };
     name.oninput = () => { own = !!name.value.trim(); };
@@ -262,7 +262,7 @@ export class Adder {
           for (const f of files) names.push(await this.shop.keep!(/\.\w+$/.test(f.name) ? f : new File([f], `picture${ending}`, { type: f.type }), many ? "" : fileStem(name.value)));
           free(); this.close(true);
           this.figure(names, safe(said.value.trim().replace(/\s+/g, " ")));
-          this.shop.say(`Kept as ${names.join(", ")}`);
+          this.shop.say(`Saved as ${names.join(", ")}`);
         } catch (x) { busy = false; foot.textContent = (x as Error).message; foot.classList.add("bad"); }
       })();
     };
@@ -282,7 +282,7 @@ export class Adder {
   }
   pickTarget(q = "") {
     const c = targetList({ doc: () => this.doc, text: () => this.text(), here: () => this.view.state.selection.main.head, now: () => [], done: (t) => this.point(t) });
-    this.ask("Point to something in the paper", c, this.caret, q, true);
+    this.ask("Add a cross-reference", c, this.caret, q, true);
   }
 
   pickPicture(anchor: () => DOMRect | null, now: string, done: (name: string) => void, q = "") {
@@ -321,7 +321,7 @@ export class Adder {
         this.close(true);
         if (cite) this.put(`${citeCommand(src, this.doc)}{${keys.join(",")}}`, false, { extra: changes, open: false, back: cut });
         else this.view.dispatch({ changes, filter: !first, userEvent: "insert" });
-        if (add.length) this.shop.say(`Added ${add.length === 1 ? "it" : add.length} to ${where}${cite ? "" : ". Cite with @"}`);
+        if (add.length) this.shop.say(`Added ${add.length === 1 ? "it" : add.length} to ${where}${cite ? "" : ". Type @ to cite"}`);
       })(),
     });
     this.show("Add references", box, anchor);
@@ -372,7 +372,7 @@ export class Adder {
       c.say("Asking Crossref…");
       try { found = { q, list: await lookup(q) }; } catch { c.say("Crossref could not be reached.", true); return; }
       if (!c.dom.isConnected || c.input.value.trim() !== q) return;
-      c.fill(); c.say(found.list.length ? "Enter adds it to the references and cites it." : "Crossref has nothing like this.");
+      c.fill(); c.say(found.list.length ? "Enter adds it to the references and cites it." : "No matches on Crossref.");
     };
     const adopt = (w: Work) => {
       const same = twin(w, d.bib);
@@ -393,7 +393,7 @@ export class Adder {
         ...hit.map((w): Choice => ({ group: q ? "In the references" : w.cited ? "Cited in this paper" : "Not cited yet", name: `${w.who}. ${w.title}`, on: picked.has(w.key), run: () => finish(w.key), enter: () => finish(changed ? null : w.key), add: () => toggle(w.key), nodes: () => two(w.who, w.title, w.num) })),
         ...(near.exact ? [] : points),
         ...(can && found?.q === q ? found.list.map((w): Choice => ({ group: "On Crossref", name: `Add ${w.title}`, run: () => adopt(w), nodes: () => two(`${w.authors.length ? w.authors[0].split(",")[0] : "No author"}${w.authors.length > 1 ? " et al." : ""}, ${w.years[0] ?? "no date"}`, `${w.title}${w.journal[0] ? `. ${w.journal[0]}` : ""}`, "", w.doi) }))
-          : can && q.length > 3 && !(both && near.exact) ? [{ group: "Somewhere new", name: `Look up ${q} on Crossref`, cls: "plain", run: () => void ask(q), nodes: () => [el("span", "c-text", "Look up ", el("em", "", q), " on Crossref")] }] : []),
+          : can && q.length > 3 && !(both && near.exact) ? [{ group: "Search online", name: `Look up ${q} on Crossref`, cls: "plain", run: () => void ask(q), nodes: () => [el("span", "c-text", "Look up ", el("em", "", q), " on Crossref")] }] : []),
       ];
     } });
     if (back) this.closed = back;
@@ -403,7 +403,7 @@ export class Adder {
   }
 
   private askLink() {
-    const to = el("input"), words = el("input"), form = el("form", "link-form", el("label", "f", el("span", "", "Address"), to), el("label", "f", el("span", "", "Words to show, if not the address"), words), el("p", "c-foot", "Enter to add"));
+    const to = el("input"), words = el("input"), form = el("form", "link-form", el("label", "f", el("span", "", "Address"), to), el("label", "f", el("span", "", "Link text (optional)"), words), el("p", "c-foot", "Enter to add"));
     to.type = "text"; to.inputMode = "url"; to.placeholder = "https://"; to.spellcheck = false; words.type = "text"; to.autocomplete = words.autocomplete = "off";
     const go = el("button"); go.type = "submit"; go.hidden = true; form.append(go);
     form.onsubmit = (e) => {

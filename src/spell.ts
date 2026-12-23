@@ -152,8 +152,8 @@ function menu(view: EditorView, x: Slip, at: DOMRect, next?: () => void) {
   if (!box) make();
   const item = (name: Node | string, run: () => void, cls = "") => { const b = el("button", cls, name); b.type = "button"; b.onclick = () => { box.close(); run(); next?.(); }; return b; };
   const fix = (w: string) => view.dispatch({ changes: { from: x.from, to: x.to, insert: w }, annotations: exact.of(true), userEvent: "input.spell" });
-  const wait = el("p", "quiet", "Looking…"), more = [item("Add to this paper’s words", () => addWord(x.word)), ...(next ? [item("Leave it, and go to the next", () => {})] : [])];
-  box.replaceChildren(el("p", "s-why", x.why === 2 ? `“${x.word}” is ${lang === "british" ? "American" : "British"} spelling` : `“${x.word}” isn’t a word I know`), wait, el("div", "s-more", ...more));
+  const wait = el("p", "quiet", "Looking…"), more = [item("Add to this paper’s dictionary", () => addWord(x.word)), ...(next ? [item("Skip to the next", () => {})] : [])];
+  box.replaceChildren(el("p", "s-why", x.why === 2 ? `“${x.word}” is ${lang === "british" ? "American" : "British"} spelling` : `“${x.word}” isn’t in the dictionary`), wait, el("div", "s-more", ...more));
   box.setAttribute("aria-label", "Spelling");
   box.onclose = () => view.focus();
   box.showModal(); place(at);
@@ -161,7 +161,7 @@ function menu(view: EditorView, x: Slip, at: DOMRect, next?: () => void) {
   if (!x.clean) { wait.textContent = "There’s a command inside this word, so change it by hand."; return; }
   void tell<string[]>({ suggest: x.word }).then((list) => {
     if (!box.open) return;
-    if (!list.length) { wait.textContent = "Nothing close to it."; return; }
+    if (!list.length) { wait.textContent = "No suggestions."; return; }
     wait.replaceWith(...list.map((w, i) => item(w, () => fix(w), i ? "s-word" : "s-word first")));
     if (!box.contains(document.activeElement) || document.activeElement === box || document.activeElement === more[0]) box.querySelector<HTMLElement>(".s-word")?.focus();
     place(at);
