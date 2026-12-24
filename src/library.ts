@@ -62,8 +62,14 @@ export class Library {
   private frame() {
     const n = (f: (i: Item) => boolean) => this.items.filter(f).length, lost = n((i) => i.missing), used = n((i) => !i.missing && !!i.uses.length), spare = n((i) => !i.uses.length);
     const file = el("input"); file.type = "file"; file.multiple = true; file.accept = ".png,.jpg,.jpeg,.pdf"; file.hidden = true; file.onchange = () => this.take([...(file.files ?? [])]);
-    const sub = this.x.pictures ? [lost ? `${lost} missing` : "", used ? `${used} in the paper` : "", spare ? `${spare} not used` : ""].filter(Boolean).join(", ") || "None yet" : `${mentions(this.x.text).length} in the paper`;
-    this.box.replaceChildren(el("div", "map-in", el("header", "", el("div", "", el("h2", "", "Pictures"), el("p", "", `${this.x.name}: ${sub}`)), el("div", "map-do", ...(this.x.canKeep ? [file, button("act", () => file.click(), "Add pictures")] : []), button("act", () => this.close(), "Close"))), el("div", "lib-find", this.q, this.news), el("div", "lib-body", this.grid, this.side)));
+    const sub = this.x.pictures ? [lost ? `${lost} missing` : "", used ? `${used} in the paper` : "", spare ? `${spare} not used` : ""].filter(Boolean).join(", ") || "None yet" : `${mentions(this.x.text).length || "none"} in the paper`;
+    this.box.replaceChildren(el("div", "map-in", el("header", "", el("div", "", el("h2", "", "Pictures"), el("p", "", `${this.x.name}: ${sub}`)), el("div", "map-do", ...(this.x.canKeep ? [file, button("act", () => file.click(), "Add pictures")] : []), button("act", () => this.close(), "Close"))), ...(this.items.length && this.x.pictures ? [el("div", "lib-find", this.q, this.news), el("div", "lib-body", this.grid, this.side)] : [this.news, this.none(() => file.click())])));
+  }
+  /** What to do when there are no pictures to show. */
+  private none(pick: () => void) {
+    const x = this.x, n = mentions(x.text).length;
+    return x.pictures ? el("div", "v-none", el("p", "", x.canKeep ? "This paper has no pictures yet. Drop PNG, JPEG or PDF files here, or choose them." : "There are no pictures in this folder."), ...(x.canKeep ? [button("act r-go", pick, "Add pictures")] : []))
+      : el("div", "v-none", el("p", "", `Only ${x.name} is open. ${n ? "Open the folder it is in to see its pictures, rename them and add more." : "Open the folder it is in to add pictures and see them here."}`), button("act r-go", () => { this.close(); x.folder(); }, "Choose the paper’s folder"));
   }
   private draw() {
     const q = this.q.value, shown = this.items.filter((i) => fits(q, `${i.name} ${i.uses.map((u) => `${u.label} ${u.caption}`).join(" ")}`));
@@ -72,7 +78,7 @@ export class Library {
     if (this.lit && !this.items.some((i) => i.name === this.lit)) this.lit = null;
     const on = (document.activeElement as HTMLElement | null)?.dataset.name;
     this.grid.replaceChildren(...groups.flatMap(([name, list]) => (list.length ? [el("h3", "", name), el("div", "shelf", ...list.map((i) => this.tile(i)))] : [])));
-    if (!shown.length) this.grid.append(el("p", "quiet", q ? "Nothing matches" : this.x.canKeep ? "Drop a picture here to add it" : "No pictures in this folder"));
+    if (!shown.length && (q || this.x.pictures)) this.grid.append(el("p", "quiet", q ? "Nothing matches" : this.x.canKeep ? "Drop a picture here to add it" : "No pictures in this folder"));
     if (!this.x.pictures) this.grid.prepend(el("p", "", "Only one file is open, so its pictures can’t be shown. ", button("act", () => { this.close(); this.x.folder(); }, "Choose the paper’s folder")));
     if (on) this.grid.querySelector<HTMLElement>(`[data-name="${CSS.escape(on)}"]`)?.focus();
     this.tell();

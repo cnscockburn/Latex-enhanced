@@ -2,10 +2,10 @@
  * Work that isn't saved yet, kept as a copy every few seconds in case the app or the computer stops.
  * The copy is in the app's own folder. The paper's files only ever change when you save.
  */
-import { compare, type Passage } from "./diff";
+import type { Passage } from "./diff";
 import type { Doc } from "./parse";
 import { el } from "./render";
-import { drawPassage } from "./versions";
+import { changesIn, drawPassage, headed } from "./passage";
 
 /** One file as it was on disk when the copy was made, and as you had left it. */
 export interface Left { path: string; was: string | null; now: string }
@@ -23,7 +23,7 @@ export interface Differs extends Left { /** Someone, or another program, changed
 /** What the copy has that the disk doesn't. */
 export async function differs(c: Copy, disk: (p: string) => Promise<string | null>): Promise<Differs[]> {
   const out: Differs[] = [];
-  for (const f of c.files) { const d = await disk(f.path); if (d !== f.now) out.push({ ...f, moved: d !== f.was, list: compare(d ?? "", f.now) }); }
+  for (const f of c.files) { const d = await disk(f.path); if (d !== f.now) out.push({ ...f, moved: d !== f.was, list: changesIn(f.path, d ?? "", f.now) }); }
   return out;
 }
 
@@ -56,7 +56,7 @@ export function offer(files: Differs[], when: string, doc: Doc): Promise<boolean
   h.id = "left-t"; box.setAttribute("aria-labelledby", h.id);
   const button = (cls: string, t: string) => { const b = el("button", cls, t); b.type = "button"; return b; };
   const yes = button("act r-go", "Recover"), no = button("act", "Discard");
-  const list = el("div", "left-list", ...files.map((f) => el("section", "", ...(files.length > 1 ? [el("h3", "", f.path)] : []), ...f.list.slice(0, 60).map((p) => { const { code, nodes } = drawPassage(p, f.path, f.now, doc); return el("div", `v-p${code ? " code" : ""}`, ...nodes); }), ...(f.list.length > 60 ? [el("p", "quiet", `And ${f.list.length - 60} more.`)] : []), ...(f.list.length ? [] : [el("p", "quiet", "Only spacing differs.")]))));
+  const list = el("div", "left-list", ...files.map((f) => el("section", "", ...(files.length > 1 ? [el("h3", "", f.path)] : []), ...((over) => f.list.slice(0, 60).map((p) => { const d = drawPassage(p, f.path, f.now, doc); return el("div", `v-p${d.code ? " code" : ""}`, ...over(d)); }))(headed()), ...(f.list.length > 60 ? [el("p", "quiet", `And ${f.list.length - 60} more.`)] : []), ...(f.list.length ? [] : [el("p", "quiet", "Only spacing differs.")]))));
   list.tabIndex = 0; list.setAttribute("role", "region"); list.setAttribute("aria-label", "Unsaved changes");
   box.append(h, el("p", "", `The editor closed before ${n === 1 ? "this change was" : `these ${n > 1 ? `${n} ` : ""}changes were`} saved. This copy was saved ${when}.`),
     ...(moved.length ? [el("p", "left-warn", `${moved.join(" and ")} ${moved.length > 1 ? "have" : "has"} changed on disk since then. If you recover your work and save, it will replace that version.`)] : []),

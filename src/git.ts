@@ -50,14 +50,14 @@ export const since = (then: number, now?: number) => ago(then, now).replace(/^(J
 export function plainly(e: unknown): string {
   const t = String((e as Error)?.message ?? e).trim();
   if (needsTrust(e)) return "This folder’s git settings can run programs on your computer, so nothing has been read yet. Trust it only if you know who set it up.";
-  if (/already exists/i.test(t) && /tag|milestone/i.test(t)) return "That milestone name is already taken. Pull to see it, then choose another name.";
-  if (/would be overwritten by merge|local changes|index contains uncommitted/i.test(t)) return "Someone else changed a file that you have changed too. Commit your changes first, then pull.";
-  if (/rejected|non-fast-forward|fetch first/i.test(t)) return "Someone has pushed since you last pulled. Pull first, then push.";
+  if (/already exists/i.test(t) && /tag|milestone/i.test(t)) return "That milestone name is already taken. Get changes to see it, then choose another name.";
+  if (/would be overwritten by merge|local changes|index contains uncommitted/i.test(t)) return "Someone else changed a file that you have changed too. Save a version first, then get changes again.";
+  if (/rejected|non-fast-forward|fetch first/i.test(t)) return "Someone else has sent changes since you last got them. Get changes first, then send yours.";
   if (/could not resolve host|unable to access|timed out|connection/i.test(t) && !/403|404/.test(t)) return "The repository couldn’t be reached. Check your connection.";
   if (/authentication failed|could not read (username|password)|permission denied|403|terminal prompts disabled/i.test(t)) return "The repository didn’t accept your sign-in.";
   if (/repository.*not found|404/i.test(t)) return "There’s no repository at that address, or your account can’t see it.";
   if (/index\.lock/i.test(t)) return "Git is busy in another program. Try again in a moment.";
-  if (/gpg|signing failed/i.test(t)) return "The commit couldn’t be signed. Check your signing key.";
+  if (/gpg|signing failed/i.test(t)) return "The version couldn’t be signed. Check your git signing key.";
   if (/unrelated histories/i.test(t)) return "That repository holds a different project, so the two can’t be merged here.";
   return t.replace(/^(fatal|error):\s*/i, "").split("\n")[0] || "Git couldn’t do that.";
 }

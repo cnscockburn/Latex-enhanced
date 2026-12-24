@@ -3,11 +3,14 @@
  * here is drawing on top of it, plus keyboard behaviour that respects LaTeX.
  */
 import { defaultKeymap, history, historyKeymap, deleteCharBackward, deleteCharForward } from "@codemirror/commands";
-import { Annotation, EditorSelection, EditorState, Prec, StateEffect, StateField, type Range, type SelectionRange, type Text, type TransactionSpec } from "@codemirror/state";
+import { Annotation, EditorSelection, EditorState, Prec, StateEffect, StateField, type Range, type SelectionRange, type Text, type Transaction, type TransactionSpec } from "@codemirror/state";
 import { Decoration, drawSelection, EditorView, keymap, WidgetType, type Command, type DecorationSet } from "@codemirror/view";
+import { caret } from "./caret";
+import { modeOf, modes } from "./mode";
 import { MARKS } from "./project";
 import { parse, regionAt, wrapAt, type Doc, type Hole, type Obj, type Span, type Wrap } from "./parse";
 import type { Change } from "./plot";
+import { sketchOf } from "./diagrams";
 import { drawnIn, outOf, readNotes, wording, type Note } from "./notes";
 import { drawObj, el, objName, richText, spoken, tightenRoots } from "./render";
 
@@ -21,7 +24,7 @@ export interface Session extends Span {
   fields: Field[];
   key?: string;
 }
-export interface Model { doc: Doc; session: Session | null; dismissed: number | null; deco: DecorationSet; atomic: DecorationSet }
+export interface Model { doc: Doc; session: Session | null; dismissed: number | null; /** The note being written in the text, which stays in sight until the cursor leaves it. */ pen: number | null; deco: DecorationSet; atomic: DecorationSet }
 
 export const fromPanel = Annotation.define<boolean>();
 /** A change worked out in full already, which the guard should leave as it is. */
@@ -29,7 +32,8 @@ export const exact = Annotation.define<boolean>();
 /** A formula just started by typing, still holding its example. */
 export const example: { on: boolean; cancel(as: string): void } = { on: false, cancel: () => {} };
 /** Every task, note and suggested edit in the paper. */
-export const notesIn = (state: EditorState): Note[] => readNotes(state.doc.toString(), state.field(model).doc);
+export const notesIn = (state: EditorState): Note[] => { const { doc, pen } = state.field(model); return shown(readNotes(state.doc.toString(), doc), pen); };
+const shown = (list: Note[], pen: number | null) => (pen === null ? list : list.map((n) => (n.from === pen ? { ...n, host: null, fold: null } : n)));
 /** The ones written as comments in the text, whose commands and hidden lines are protected. */
 const memos = (state: EditorState): Note[] => notesIn(state).filter((n) => !n.command && !n.inside);
 /** What the marks for notes do when they are used: tick a task, or show one in the list. */
@@ -69,7 +73,7 @@ class NoteTag extends WidgetType {
   eq(w: NoteTag) { return w.n.text === this.n.text && w.n.label === this.n.label && w.n.done === this.n.done && w.n.by === this.n.by && w.n.kind === this.n.kind; }
   toDOM(view: EditorView) {
     const { n } = this, name = el("button", "n-name", n.by ? `${n.label}, ${n.by}` : n.label), out = el("span", `tag tag-${n.kind}`), at = () => { const p = view.posAtDOM(out); return notesIn(view.state).find((x) => x.from === p)?.from; };
-    name.type = "button"; name.tabIndex = -1; name.title = "Show in Tasks"; name.onclick = () => { const p = at(); if (p !== undefined) noteDesk.show(p); };
+    name.type = "button"; name.tabIndex = -1; name.title = n.kind === "point" ? "Show in Plan" : "Show in Tasks"; name.onclick = () => { const p = at(); if (p !== undefined) noteDesk.show(p); };
     if (n.kind === "todo") { const b = el("button", "n-box"); b.type = "button"; b.tabIndex = -1; b.setAttribute("role", "checkbox"); b.setAttribute("aria-checked", String(n.done)); b.setAttribute("aria-label", `Done: ${n.text || n.label}`); b.onclick = () => { const p = at(); if (p !== undefined) noteDesk.tick(p); }; out.append(b); }
     out.append(name);
     return out;
@@ -77,14 +81,43 @@ class NoteTag extends WidgetType {
   ignoreEvent() { return true; }
 }
 /** New words of a suggested edit, beside the old ones. */
+/** New words with the spaces that part them from the words around: words put in bring their own, words put in place of others need one before. */
+const apart = (now: string, added: boolean, words: Node) => el("span", "edit-new", !added || /^\s/.test(now) ? " " : "", words, /\s$/.test(now) ? " " : "");
 class NewWords extends WidgetType {
-  constructor(readonly now: string, readonly n: Note, readonly d: Doc) { super(); }
-  eq(w: NewWords) { return w.now === this.now && w.n.now === this.n.now; }
+  constructor(readonly now: string, readonly n: Note, readonly d: Doc, readonly added: boolean) { super(); }
+  eq(w: NewWords) { return w.now === this.now && w.n.now === this.n.now && w.added === this.added; }
   toDOM(view: EditorView) {
     const b = el("span", "edit-now", this.now.trim() ? richText(this.now.trim(), this.d) : "✕");
     b.setAttribute("role", "button"); b.title = "Suggested edit. Click to accept or reject"; b.setAttribute("aria-label", this.now.trim() ? `Suggested instead: ${b.textContent}` : "Suggested: delete these words");
     b.onclick = () => { const p = view.posAtDOM(b), n = notesIn(view.state).find((x) => drawnIn(x) && x.on!.from <= p && p <= x.on!.to && x.now === this.n.now); if (n) noteDesk.show(n.from); };
-    return b;
+    // The space goes with the line before if the new words begin a line.
+    return apart(this.now, this.added, b);
+  }
+  ignoreEvent() { return true; }
+}
+/** New words that are still being written, with nothing to click yet. */
+class Coming extends WidgetType {
+  constructor(readonly now: string, readonly d: Doc, readonly added: boolean) { super(); }
+  eq(w: Coming) { return w.now === this.now && w.added === this.added; }
+  toDOM() { return apart(this.now, this.added, el("span", "edit-now", richText(this.now.trim(), this.d))); }
+}
+export const newWords = (now: string, d: Doc, added: boolean): WidgetType => new Coming(now, d, added);
+const FLAG = "M5.5 17V3.5M5.5 4h9l-2.200 3.250L14.500 10.500h-9", PENCIL = "M4 16l.8-3.4L13.200 4.200a1.300 1.300 0 0 1 1.900 0l.7.7a1.300 1.300 0 0 1 0 1.900L7.400 15.200z";
+/** What a flag in the margin stands for, in words. */
+export const flagSays = (n: Note) => (n.kind === "edit" ? `Suggested edit${n.text ? `: ${n.text}` : ""}` : `${n.done ? "Done" : n.label}: ${n.text || "nothing written yet"}`);
+/** A paragraph's tasks, notes and suggested edits, as one small flag beside it. */
+class Flag extends WidgetType {
+  private key: string;
+  constructor(readonly list: Note[]) { super(); this.key = list.map((n) => n.kind + n.done + n.label + n.by + n.text + n.now).join("|"); }
+  eq(w: Flag) { return w.key === this.key; }
+  toDOM(view: EditorView) {
+    const live = this.list.filter((n) => !n.done), first = live[0] ?? this.list[0], out = el("span", "mflag-w"), b = el("button", `mflag is-${live.length ? first.kind : "done"}`), svg = document.createElementNS("http://www.w3.org/2000/svg", "svg"), path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    svg.setAttribute("viewBox", "0 0 20 20"); svg.setAttribute("aria-hidden", "true"); path.setAttribute("d", live.length && live.every((n) => n.kind === "edit") ? PENCIL : FLAG); svg.append(path);
+    b.type = "button"; b.tabIndex = -1; b.append(svg, ...(live.length > 1 ? [String(live.length)] : [])); b.setAttribute("aria-label", `${this.list.map(flagSays).join(". ")}. Open`);
+    b.dataset.say = this.list.map(flagSays).join("\n"); b.onmousedown = (e) => e.preventDefault();
+    b.onclick = () => { const p = view.posAtDOM(out), here = notesIn(view.state).filter((n) => n.host === p), n = here.find((x) => !x.done) ?? here[0]; if (n) noteDesk.show(n.from); };
+    out.append(b);
+    return out;
   }
   ignoreEvent() { return true; }
 }
@@ -99,7 +132,7 @@ function sessionFor(o: Obj, d: Doc, text: (r: Span) => string, key?: string): Se
   const s: Session = { uid: nextUid++, kind: o.kind, from: o.from, to: o.to, title: objName(o), fields: [own], key };
   if (o.kind === "cite") {
     own.label = "In the text";
-    s.title = "Reference";
+    s.title = "Citation";
     const missing: string[] = [];
     for (const k of o.keys ?? []) { const b = d.bib.get(k); if (b) s.fields.push({ from: b.from, to: b.to, label: b.entry ? `In ${fileAt(d, b.from) ?? "the bibliography"}` : "In the reference list" }); else missing.push(k); }
     if (missing.length) s.note = `No entry for “${missing.join("”, “")}” in this paper’s references.`;
@@ -117,7 +150,7 @@ function sessionFor(o: Obj, d: Doc, text: (r: Span) => string, key?: string): Se
   } else if (o.kind === "refs") {
     const b = key ? d.bib.get(key) : undefined;
     if (b) { s.title = "Reference"; s.fields = [{ from: b.from, to: b.to, label: "" }]; }
-  } else if (o.kind === "figure" && !/\\begin\{axis\}|\\includegraphics/.test(text(o))) s.note = "Controls appear here for graphs written with pgfplots.";
+  } else if (o.kind === "figure" && !/\\begin\{axis\}|\\includegraphics/.test(text(o)) && !sketchOf(text(o), d)) s.note = "Controls appear here for graphs written with pgfplots.";
   return s;
 }
 function headingSession(w: Wrap): Session {
@@ -125,7 +158,7 @@ function headingSession(w: Wrap): Session {
 }
 
 let outsideText = "", outsideId = 0;
-function draw(lines: Text, d: Doc, session: Session | null): Pick<Model, "deco" | "atomic"> {
+function draw(lines: Text, d: Doc, session: Session | null, pen: number | null): Pick<Model, "deco" | "atomic"> {
   const all: Range<Decoration>[] = [], hidden: Range<Decoration>[] = [], text = lines.toString();
   const field = (f: string) => { const r = d.fields.get(f); return r ? text.slice(r.from, r.to) : null; };
   const replace = (from: number, to: number, widget?: WidgetType, block = false) => { if (to > from) { const r = Decoration.replace({ widget, block }).range(from, to); all.push(r); hidden.push(r); } };
@@ -138,6 +171,7 @@ function draw(lines: Text, d: Doc, session: Session | null): Pick<Model, "deco" 
     const src = text.slice(o.from, o.to), open = session && session.kind === o.kind && session.from === o.from ? session.uid : null;
     let key = `${o.kind}|${o.num ?? ""}|${o.region}|${o.block}|${src}|${outsideId}`;
     if (o.kind === "title") key += [field("title"), field("author"), field("affiliation"), field("date")].join("|");
+    if (o.kind === "figure" && d.library) key += sketchOf(src, d)?.code ?? "";
     if (o.kind === "refs") key += d.cited.join() + [...d.bib.values()].map((b) => (b.entry ? text.slice(b.from, b.to) : "")).join("");
     replace(o.dFrom, o.dTo, new ObjWidget(o, src, key, open, d, field), o.block);
     covered.push({ from: o.dFrom, to: o.dTo });
@@ -163,22 +197,21 @@ function draw(lines: Text, d: Doc, session: Session | null): Pick<Model, "deco" 
   }
   for (const j of d.joins) { replace(j.from, j.to, new TextWidget(" ", "join")); covered.push(j); }
   for (const c of d.code) mark(c.from, c.to, "code");
-  const notes = readNotes(text, d), dressed: typeof d.lines = [];
+  const notes = shown(readNotes(text, d), pen), dressed: typeof d.lines = [], flags = new Map<number, Note[]>();
   for (const n of notes) {
     if (n.command || n.inside) continue;
     const start = lines.lineAt(n.from).from;
     if (n.on && !n.done && n.kind !== "edit") mark(n.on.from, n.on.to, "noted");
-    if (drawnIn(n) && start > 0) {
-      // An edit shows on the words themselves, so its own lines are out of sight.
-      for (const c of wording(text, n)) { mark(c.from, c.to, "edit-was"); all.push(Decoration.widget({ widget: new NewWords(c.insert, n, d), side: 1 }).range(c.to)); }
-      replace(start - 1, n.to); covered.push({ from: start - 1, to: n.to });
-      continue;
-    }
+    if (n.host !== null) flags.set(n.host, [...(flags.get(n.host) ?? []), n]);
+    // An edit shows on the words themselves.
+    if (drawnIn(n)) for (const c of wording(text, n)) { mark(c.from, c.to, "edit-was"); all.push(Decoration.widget({ widget: new NewWords(c.insert, n, d, c.from === c.to), side: 1 }).range(c.to)); }
+    if (n.fold !== null) { replace(n.fold, n.to); covered.push({ from: n.fold, to: n.to }); continue; }
     replace(n.from, n.open, new NoteTag(n));
     mark(n.open, n.close, n.done ? "memo memo-done" : "memo");
     if (n.to > n.close) { replace(n.close, n.to, n.replies.length ? new Thread(n.replies.length) : undefined); covered.push({ from: n.close, to: n.to }); }
     if (n.own) dressed.push({ pos: start, cls: `memo-line memo-${n.kind}` });
   }
+  for (const [at, list] of flags) all.push(Decoration.widget({ widget: new Flag(list), side: -1 }).range(at));
   for (const c of d.comments) if (!notes.some((n) => n.from <= c.from && c.from <= n.to)) mark(c.from, c.to, "comment");
 
   covered.sort((a, b) => a.from - b.from);
@@ -197,14 +230,22 @@ function draw(lines: Text, d: Doc, session: Session | null): Pick<Model, "deco" 
   return { deco: Decoration.set(all, true), atomic: Decoration.set(hidden, true) };
 }
 
+/** The point whose paragraph is being started, which stays in sight below the words until the cursor leaves them. */
+function pointOver(old: Model, tr: Transaction, list: Note[], head: number): number | null {
+  const n = list.find((x) => x.kind === "point" && x.fold !== null && x.from >= head && !/\n[ \t]*\n/.test(tr.newDoc.sliceString(head, x.from)));
+  if (!n) return null;
+  const was = readNotes(tr.startState.doc.toString(), old.doc).find((x) => x.kind === "point" && tr.changes.mapPos(x.from, 1) === n.from);
+  return was && (was.fold === null || was.from === old.pen) ? n.from : null;
+}
+
 export const model = StateField.define<Model>({
   create(state) {
     const doc = parse(state.doc.toString());
-    return { doc, session: null, dismissed: null, ...draw(state.doc, doc, null) };
+    return { doc, session: null, dismissed: null, pen: null, ...draw(state.doc, doc, null, null) };
   },
   update(old, tr) {
     if (!tr.docChanged && !tr.selection && !tr.effects.some((e) => e.is(openKey) || e.is(closeIt))) return old;
-    let { doc, session, dismissed } = old;
+    let { doc, session, dismissed, pen } = old;
     const src = () => tr.newDoc.toString();
     const hole = (s: Session | null): Hole | undefined => (s && HOLES.has(s.kind) ? { from: s.from, to: s.to, kind: s.kind as Obj["kind"] } : undefined);
     if (tr.docChanged) {
@@ -222,11 +263,15 @@ export const model = StateField.define<Model>({
       let next = o ? sessionFor(o, doc, slice, key) : w ? headingSession(w) : null;
       if (next?.kind === "heading" && tr.effects.some((e) => e.is(quietly))) dismissed = next.from;
       if (next?.kind === "heading" && next.from === dismissed) next = null; else dismissed = null;
+      // Outside Edit, choosing something doesn’t open its form.
+      if (modeOf(tr.startState) !== "edit") next = null;
       session = next && before && next.kind === before.kind && next.from === before.from && next.key === before.key ? { ...next, uid: before.uid } : next;
     }
     // Leaving a half-typed piece: read the document again without protecting it.
     if (before && hole(before) && session?.from !== before.from) doc = parse(src(), hole(session));
-    return !tr.docChanged && session === old.session && doc === old.doc ? { ...old, dismissed } : { doc, session, dismissed, ...draw(tr.newDoc, doc, session) };
+    const head = tr.newSelection.main.head, list = tr.docChanged || pen !== null ? readNotes(src(), doc) : [], on = list.find((n) => !n.command && !n.inside && n.from < head && head <= n.close)?.from ?? pointOver(old, tr, list, head);
+    pen = tr.docChanged && on !== null && list.find((n) => n.from === on)?.kind === "point" ? on : tr.docChanged ? (tr.isUserEvent("note") || tr.annotation(fromPanel) ? null : on) : on === pen ? pen : null;
+    return !tr.docChanged && session === old.session && doc === old.doc && pen === old.pen ? { ...old, dismissed } : { doc, session, dismissed, pen, ...draw(tr.newDoc, doc, session, pen) };
   },
   provide: (f) => [EditorView.decorations.from(f, (m) => m.deco), EditorView.atomicRanges.of((v) => v.state.field(f).atomic)],
 });
@@ -268,10 +313,10 @@ const tidy = EditorView.updateListener.of((u) => {
   const from = u.changes.mapPos(was.from, -1);
   queueMicrotask(() => { if (u.view.state.sliceDoc(from, from + 3) === "$x$") u.view.dispatch({ changes: { from, to: from + 3 }, annotations: exact.of(true), userEvent: "delete" }); });
 });
-export function closePanel(view: EditorView) {
+export function closePanel(view: EditorView, focus = true) {
   const s = view.state.field(model).session;
   view.dispatch({ effects: closeIt.of(null), ...(s && s.kind !== "heading" ? { selection: { anchor: s.to } } : {}) });
-  view.focus();
+  if (focus) view.focus();
 }
 
 function objAt(view: EditorView, target: EventTarget | null): { o: Obj; key?: string } | null {
@@ -290,15 +335,16 @@ const mouse = EditorView.domEventHandlers({
   },
   mousedown(e, view) {
     if ((e.target as Element).closest?.(".act")) { e.preventDefault(); return true; }
-    const hit = e.button === 0 && !e.shiftKey ? objAt(view, e.target) : null;
+    const m = modeOf(view.state), hit = e.button === 0 && !e.shiftKey && m !== "view" ? objAt(view, e.target) : null;
     if (!hit) return false;
+    if (m === "review") { e.preventDefault(); view.focus(); view.dispatch({ selection: { anchor: hit.o.from, head: hit.o.to } }); return true; }
     e.preventDefault();
     openObj(view, hit.o, hit.key);
     return true;
   },
   contextmenu(e, view) {
     // Ordinary text keeps the browser's own menu, for copy and paste. Words that look wrong have theirs in spell.ts.
-    const hit = objAt(view, e.target);
+    const hit = modeOf(view.state) === "edit" ? objAt(view, e.target) : null;
     if (!hit) return false;
     e.preventDefault();
     openObj(view, hit.o, hit.key);
@@ -363,10 +409,10 @@ const erase = (dir: 1 | -1): Command => (view) => {
   if (edge) { view.dispatch({ selection: { anchor: dir < 0 ? edge.close : edge.open } }); return erase(dir)(view); }
   const o = d.objs.find((x) => head === (dir < 0 ? x.to : x.from));
   if (o) return selectObj(view, o);
-  const list = memos(state), real = dir < 0 ? outOf(list, state.doc.toString(), head) : head;
+  const list = memos(state), real = dir < 0 ? outOf(list, head) : head;
   // From the end of the lines hidden under a note, start at what can be seen.
   if (real !== head) { view.dispatch({ selection: { anchor: real } }); return erase(dir)(view); }
-  if (dir > 0 && list.some((m) => m.to > m.close && head === m.close || drawnIn(m) && head === state.doc.lineAt(m.from).from - 1)) return true;
+  if (dir > 0 && list.some((m) => m.to > m.close && head === m.close || m.fold === head)) return true;
   const memo = dir < 0 ? list.find((m) => m.open === head) : undefined;
   if (memo) {
     // Taking the label off would put a private note in the paper, so only an empty one goes.
@@ -492,7 +538,7 @@ const guard = EditorState.transactionFilter.of((tr) => {
     return redo(cuts.sort((a, b) => a.from - b.from), at + text.length);
   }
   if (!text) return tr;
-  const out = outOf(memos(state), state.doc.toString(), from);
+  const out = outOf(memos(state), from);
   // A comment ends with its line, so words put in one stay on it.
   const put = d.comments.some((c) => c.from < out && out <= c.to) ? text.replace(/\s*\n\s*/g, " ") : text;
   if (out !== from || put !== text) return redo({ from: out, insert: put }, out + put.length);
@@ -503,7 +549,7 @@ const guard = EditorState.transactionFilter.of((tr) => {
   if (!line.text.trim() && line.from >= d.bodyFrom) {
     // Starting to write in the space between two paragraphs makes a new one.
     const above = line.number > 1 ? state.doc.line(line.number - 1).text.trim() : "", below = line.number < state.doc.lines ? state.doc.line(line.number + 1).text.trim() : "";
-    const pre = above && !/^\\begin\{(?!document)[^}]*\}/.test(above) ? "\n" : "", post = below && !/^\\end\{(?!document)/.test(below) ? "\n" : "";
+    const pre = above && !/^\\begin\{(?!document)[^}]*\}/.test(above) ? "\n" : "", post = below && !/^\\end\{(?!document)|^%+[ \t]*POINT\b[^[]*:/.test(below) ? "\n" : "";
     if (pre || post) return redo({ from, insert: pre + text + post }, from + pre.length + text.length);
   }
   return tr;
@@ -524,13 +570,25 @@ const sealed = EditorState.transactionFilter.of((tr) => {
 /** The file a position is in, if it isn't the main one. */
 export const fileAt = (d: Doc, pos: number): string | null => [...d.files, ...d.tails].filter((f) => f.open <= pos && pos <= f.close).sort((a, b) => b.open - a.open)[0]?.path ?? null;
 
+/** The cursor stays in the paper: what comes before the text and after \end{document} is hidden, and nothing typed there would be seen or printed. */
+const inside = EditorState.transactionFilter.of((tr) => {
+  if (!tr.selection || !tr.isUserEvent("select")) return tr;
+  const d = tr.docChanged ? null : tr.startState.field(model).doc, m = tr.selection.main;
+  if (!d || !d.bodyFrom || d.objs.some((o) => o.from === m.from && o.to === m.to)) return tr;
+  const { doc } = tr.startState, taken = (from: number, to: number) => d.objs.some((o) => o.block && o.dFrom <= to && from <= o.dTo) || d.hides.some((h) => h.block && h.from <= from && to <= h.to);
+  const last = doc.lineAt(d.bodyTo).from === d.bodyTo ? Math.max(d.bodyFrom, d.bodyTo - 1) : d.bodyTo;
+  const first = () => { for (let l = doc.lineAt(d.bodyFrom + 1); l.from < d.bodyTo; l = doc.line(l.number + 1)) if (l.text.trim() && !taken(l.from, l.to)) return l.from; return last; };
+  const keep = (p: number) => (p > last ? last : p < d.bodyFrom ? Math.min(first(), last) : p);
+  return keep(m.anchor) === m.anchor && keep(m.head) === m.head ? tr : [tr, { selection: { anchor: keep(m.anchor), head: keep(m.head) }, sequential: true }];
+});
+
 const selectBody: Command = (view) => { const d = view.state.field(model).doc; view.dispatch({ selection: { anchor: Math.min(d.bodyFrom ? d.bodyFrom + 1 : 0, d.bodyTo), head: d.bodyTo }, userEvent: "select" }); return true; };
 const noMarks = (t: string) => t.replace(/[\ue000\ue002][^\n]*\n|\n?[\ue001\ue003]/g, "").replace(/[\ue000-\ue003]/g, "");
 
 export function extensions() {
   return [
-    sealed, model, guard, tidy,
-    EditorView.clipboardInputFilter.of(noMarks), EditorView.clipboardOutputFilter.of(noMarks), mouse, history(), drawSelection(), EditorView.lineWrapping,
+    sealed, modes, model, guard, tidy, inside,
+    EditorView.clipboardInputFilter.of(noMarks), EditorView.clipboardOutputFilter.of(noMarks), mouse, history(), drawSelection(), caret, EditorView.lineWrapping,
     EditorView.scrollMargins.of(() => ({ top: 78, bottom: 40 })), // clear of the bar at the top
     EditorView.contentAttributes.of({ spellcheck: "false", "aria-label": "Document" }),
     Prec.high(keymap.of([

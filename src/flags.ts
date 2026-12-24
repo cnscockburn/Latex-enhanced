@@ -7,17 +7,37 @@ import type { Doc, Span } from "./parse";
 import type { Stretch } from "./seen";
 import { THING } from "./seen";
 
-export type Rule = "gap" | "twice" | "source" | "long" | "wordy" | "mixed" | "short" | "again";
+export type Rule = "gap" | "twice" | "loose" | "dangling" | "source" | "long" | "wordy" | "mixed" | "short" | "again";
 export interface Flag extends Span {
   rule: Rule; /** What is wrong with these words. */ say: string; /** The words, for showing and for remembering. */ words: string;
   /** What to write instead, when it is certain. */ fix?: string;
 }
-/** Each kind of flag: its name, and the kind of task it becomes. */
-export const RULES: Record<Rule, { name: string; tag: string }> = {
-  gap: { name: "Left to fill in", tag: "expand" }, twice: { name: "Repeated words", tag: "reword" }, source: { name: "Claims with no reference", tag: "source" }, again: { name: "Repeated sentences", tag: "reword" },
-  mixed: { name: "Spelt two ways", tag: "reword" }, short: { name: "Abbreviations never spelt out", tag: "expand" }, long: { name: "Long sentences", tag: "reword" }, wordy: { name: "Shorter wording", tag: "reword" },
+/** Each kind of flag: its name, what it finds, and the kind of task it becomes. */
+export const RULES: Record<Rule, { name: string; what: string; tag: string }> = {
+  gap: { name: "Left to fill in", what: "“TBC”, “??”, “[citation needed]” and similar", tag: "expand" }, twice: { name: "Repeated words", what: "The same word twice in a row", tag: "reword" },
+  loose: { name: "Unfinished sentences", what: "Paragraphs that stop without a full stop, and sentences such as “Although it was small.”", tag: "reword" },
+  dangling: { name: "Dangling openings", what: "“Using a survey, the results show…”, where the results didn’t use the survey", tag: "reword" },
+  source: { name: "Claims with no reference", what: "“Previous studies have shown” with nothing cited", tag: "source" }, again: { name: "Repeated sentences", what: "The same sentence in two places", tag: "reword" },
+  mixed: { name: "Spelt two ways", what: "“nonlinear” and “non-linear” in one paper", tag: "reword" }, short: { name: "Abbreviations never spelt out", what: "Capital letters used more than once with no explanation", tag: "expand" },
+  long: { name: "Long sentences", what: "Sentences much longer than the others in this paper", tag: "reword" }, wordy: { name: "Shorter wording", what: "“in order to” instead of “to”, and similar", tag: "reword" },
 };
+/** The limit for a paper with too few sentences to judge by. */
 export const LONG = 45;
+/** How much a sentence asks of its reader, in words. Brackets can be skipped, and a semicolon or colon is a place to pause. */
+export function weight(said: string): number {
+  const parts = said.replace(/\([^()]*\)/g, " ").split(/[;:]\s/).map((p) => words(p).length), most = Math.max(...parts);
+  return Math.round(most + (parts.reduce((a, b) => a + b, 0) - most) / 2);
+}
+/** Where long begins for one paper: well above its usual sentence, allowing for how much its sentences vary. */
+export function longFor(all: number[]): number {
+  if (all.length < 20) return LONG;
+  const mid = (l: number[]) => [...l].sort((a, b) => a - b)[Math.floor(l.length / 2)], usual = mid(all), spread = 1.48 * mid(all.map((n) => Math.abs(n - usual)));
+  return Math.round(Math.min(60, Math.max(35, usual + 2.5 * spread)));
+}
+const VERB = /\b(?:is|are|was|were|be|been|has|have|had|do|does|did|can|could|will|would|may|might|must|should|shall|\p{L}{3,}ed|show|shows|found|made|led|gave|became|remains?|seems?|suggests?|means|makes|gives|leads|needs?|requires?|occurs?|exists?|holds?|varies|depends)\b/giu;
+const FRAGMENT = /^(?:Which (?:is|was|are|were|means|meant|can|could|may|might|has|had|shows|showed|suggests|makes|made|leads|led|gives|gave|in turn|also)\b|Such as\b|Whereas\b|Although\b|Though\b|Because\b|Whilst\b|While\b)/;
+const CUT = /\b(?:the|an|and|or|but|because|whose|than|its|their|our|my)[.]$/i;
+const DANGLE = /^(?:Using|Comparing|Looking at|Applying|Analysing|Analyzing|Examining|Having \p{L}+ed|(?:After|When|By|While) \p{L}{3,}ing) [^,.]{3,70}, (?:it (?:is|was|has|can|could)|there (?:is|was|are|were)|((?:the|these|our) (?:results?|data|findings|table|figure|effect|difference|differences|evidence)) (?!of|from|in|for))/u;
 const WORDY: [RegExp, string][] = [
   [/\bin order to\b/gi, "to"], [/\bdue to the fact that\b/gi, "because"], [/\bdespite the fact that\b/gi, "although"], [/\bin spite of the fact that\b/gi, "although"], [/\bat this point in time\b/gi, "now"], [/\bin the event that\b/gi, "if"],
   [/\bthe (?:vast )?majority of\b/gi, "most"], [/\ba (?:large|great) number of\b/gi, "many"], [/\b(?:has|have) the ability to\b/gi, "can"], [/\bfor the purposes? of\b/gi, "for"], [/\bwith regards? to\b/gi, "about"], [/\bin close proximity to\b/gi, "near"], [/\ba sufficient (?:number|amount) of\b/gi, "enough"],
@@ -53,6 +73,9 @@ export function flagsIn(s: string, d: Doc, all: Stretch[]): Flag[] {
     out.push({ from: x.at[a], to: x.to[b - 1], rule, say, words: x.text.slice(a, b).replaceAll(THING, "…"), ...(clean && fix !== undefined ? { fix } : {}) });
   };
   const like = (was: string, now: string) => (/^\p{Lu}/u.test(was) ? now[0].toUpperCase() + now.slice(1) : now);
+  const loads = new Map<string, number>();
+  for (const x of body) if (x.where === "text") for (const { from, to } of sentences(x.text)) { const said = x.text.slice(from, to), n = words(said).length; if (n > 3) loads.set(`${x.at[from]}`, weight(said)); }
+  const all_ = [...loads.values()], limit = longFor(all_), usual = [...all_].sort((a, b) => a - b)[Math.floor(all_.length / 2)] ?? 0;
   const seenBefore = new Set<string>(), shut = new Map<string, { x: Stretch; a: number; b: number; w: string }[]>(), caps = new Map<string, { x: Stretch; a: number; b: number }[]>(), told = new Set<string>();
   for (const x of body) {
     const t = x.text, inAbs = abs.from <= x.at[0] && x.at[0] < abs.to;
@@ -65,9 +88,22 @@ export function flagsIn(s: string, d: Doc, all: Stretch[]): Flag[] {
     // An abbreviation first, then its words: GP (general practitioner).
     for (const g of t.matchAll(/(\p{Lu}{2,6})s?\s*\(\p{L}+[\s-]\p{L}/gu)) told.add(g[1]);
     if (x.where !== "text") continue;
-    for (const { from, to } of sentences(t)) {
+    const parts = sentences(t), end = x.to[x.to.length - 1], before = s.slice(s.lastIndexOf("\n", x.at[0] - 1) + 1, x.at[0]), after = s.slice(end);
+    // The last words of a list item, or before an equation or a list, often have no full stop.
+    if (parts.length && !/\\(?:item|footnote|paragraph|subparagraph)\b/.test(before) && /^(?:[ \t}]*(?:%[^\n]*)?\n)+[ \t]*(?:\n|\\(?:sub)*section|\\end\{(?:document|abstract)|\\chapter)|^\s*$/.test(after)) {
+      const p = parts[parts.length - 1], said = t.slice(p.from, p.to);
+      if (/[\p{L}\p{N},]$/u.test(said) && words(said).length >= 6 && !d.objs.some((o) => o.block && o.from >= end && !s.slice(end, o.from).replace(/%[^\n]*/g, "").trim())) add(x, p.from, p.to, "loose", said.endsWith(",") ? "The paragraph stops at a comma" : "The paragraph stops without a full stop");
+    }
+    for (const { from, to } of parts) {
       const said = t.slice(from, to), n = words(said).length;
-      if (n > LONG) add(x, from, to, "long", `${n} words in one sentence`);
+      const load = loads.get(`${x.at[from]}`) ?? n;
+      if (load > limit) add(x, from, to, "long", all_.length < 20 ? `${n} words in one sentence` : `${n} words. Most sentences in this paper have about ${usual}`);
+      if (n <= 16 && /[.!]$/.test(said) && !said.includes(THING)) {
+        if (CUT.test(said) && !/\p{Lu}[.]$/u.test(said)) add(x, from, to, "loose", `Stops at “${words(said).at(-1)}”`);
+        else if (FRAGMENT.test(said) && (/^(?:Which|Such as)/.test(said) ? !said.includes(",") : !said.includes(",") && (said.match(VERB)?.length ?? 0) <= 1)) add(x, from, to, "loose", "This reads as part of a sentence. Join it to the one before, or finish it");
+      }
+      const loose = DANGLE.exec(said);
+      if (loose) add(x, from, from + loose[0].length, "dangling", `${loose[1] ? `As written, “${loose[1]}” did this` : "This doesn’t say who did it"}. Name who did, such as “we”`);
       const c = CLAIM.exec(said);
       // The reference may come with the next sentence's words, but it has to be somewhere in the paragraph.
       if (c && !inAbs && !MINE.test(said.slice(0, c.index + c[0].length)) && !cites.some((o) => x.at[from] <= o.from && o.from <= x.to[to - 1] + 2)) add(x, from + c.index, from + c.index + c[0].length, "source", "This claim has no reference");

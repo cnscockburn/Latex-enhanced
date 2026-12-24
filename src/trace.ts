@@ -1,5 +1,6 @@
 /** Follows one passage back through a paper's versions: each time its words changed, and where it came from. */
 import type { Changed, Version } from "./git";
+import { STARTS } from "./diff";
 
 export interface Para { from: number; to: number }
 /** What a passage said before and after one version. `v` is null for changes not committed yet; `was` is null where it was first written. */
@@ -8,7 +9,7 @@ export interface Past { log(path: string): Promise<Version[]>; version(id: strin
 
 /** The paragraphs of a text. The marks between joined files end one too. */
 export function paragraphs(s: string): Para[] {
-  const out: Para[] = [], gap = /[\ue000-\ue003]+|\n[ \t]*(?:\n[ \t]*)+/g;
+  const out: Para[] = [], gap = new RegExp(String.raw`[\ue000-\ue003]+|\n[ \t]*(?:\n[ \t]*)+|\n(?=${STARTS})`, "g");
   let at = 0;
   const put = (a: number, b: number) => { while (a < b && /\s/.test(s[a])) a++; while (b > a && /\s/.test(s[b - 1])) b--; if (b > a) out.push({ from: a, to: b }); };
   for (const m of s.matchAll(gap)) { put(at, m.index); at = m.index + m[0].length; }

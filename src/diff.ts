@@ -39,6 +39,9 @@ export function runs(a: string[], b: string[], most = 2500): { s: -1 | 0 | 1; n:
 // Maths and commands with their settings stay whole, so each piece can be typeset.
 export const WORD = /(?<!\\)%[^\n]*|\$(?:\\.|[^$\\])+\$|\\[a-zA-Z]+\*?(?:\[[^\]\n]*\])*(?:\{(?:[^{}]|\{[^{}]*\})*\})*|\\[^a-zA-Z]|\n[ \t]*\n\s*|\s+|[\p{L}\p{N}]+(?:['’-][\p{L}\p{N}]+)*|./gsu;
 const BREAK = /\n[ \t]*\n/;
+/** A line that begins a passage of its own, with or without an empty line above it. */
+export const STARTS = String.raw`[ \t]*\\(?:(?:chapter|(?:sub){0,2}section)\*?[\[{]|end\{document\})`;
+const APART = new RegExp(String.raw`(\n[ \t]*\n\s*|\n(?=${STARTS}))`);
 const same = (w: string) => (/^\s+$/.test(w) ? (BREAK.test(w) ? "\n\n" : " ") : w);
 
 export function compare(a: string, b: string): Passage[] {
@@ -79,9 +82,9 @@ function passages(list: Piece[]): Passage[] {
   const out: Passage[] = [];
   let now: Passage = { pieces: [], at: 0 }, at = 0;
   const close = () => { if (now.pieces.some((p) => p.s && p.t.trim())) out.push(now); now = { pieces: [], at }; };
-  for (const p of list) for (const t of p.t.split(/(\n[ \t]*\n\s*)/)) {
+  for (const p of list) for (const [k, t] of p.t.split(APART).entries()) {
     if (!t) continue;
-    if (BREAK.test(t)) { if (p.s >= 0) at += t.length; close(); continue; }
+    if (k % 2) { if (p.s >= 0) at += t.length; close(); continue; }
     now.pieces.push({ t, s: p.s });
     if (p.s >= 0) at += t.length;
   }

@@ -2,8 +2,10 @@
 import { isolateHistory, undo } from "@codemirror/commands";
 import { StateEffect, StateField, type ChangeDesc } from "@codemirror/state";
 import { Decoration, EditorView, type DecorationSet } from "@codemirror/view";
+import { modeOf } from "./mode";
 import { exact, model, quietly } from "./editor";
 import type { Doc, Obj } from "./parse";
+import { balanced } from "./bibtext";
 import { edits, search, swap, type Ask, type Hit } from "./search";
 import { el, richText } from "./render";
 import { seen } from "./seen";
@@ -74,6 +76,8 @@ export class Find {
   private get ask(): Ask { return { find: this.what.value, ...this.opts }; }
 
   show(replace = false) {
+    // Replacing is part of writing, so it is only there in Edit.
+    if ((this.to.hidden = this.swaps.hidden = modeOf(this.view.state) !== "edit")) { this.to.value = ""; replace = false; }
     const { state } = this.view, { from, to } = state.selection.main, d = state.field(model).doc, t = state.sliceDoc(from, to);
     if (this.view.hasFocus && t && t.length < 80 && !/[\n\\${}]/.test(t) && !holder(d, from)) { this.what.value = t; }
     if (!this.open) { this.open = true; this.from = from; this.dom.hidden = false; this.x.toggled(true); }
@@ -162,7 +166,7 @@ export class Find {
       all.type = "checkbox"; all.checked = on > 0; all.indeterminate = on > 0 && on < free.length; all.setAttribute("aria-label", "Replace all in this section");
       all.onchange = () => { for (const i of free) if (on) this.off.add(i); else this.off.delete(i); this.keep(); const y = this.list.scrollTop, g = [...groups.keys()].indexOf(k); this.draw(); this.list.scrollTop = y; this.list.querySelectorAll<HTMLInputElement>("h3 input")[g]?.focus({ preventScroll: true }); };
       return el("div", "f-group", el("h3", "", ...(replacing ? [all] : []), el("span", "f-name", ...this.heading(k)), el("span", "f-n", String(total))), ...is.map((i) => {
-        const h = this.hits[i], row = button("f-hit", () => { this.go(i); }, el("span", "", h.before.length > 26 ? `…${h.before.slice(-26).replace(/^\S*\s/, "")}` : h.before), ...(replacing && !h.fixed && !this.off.has(i) ? [el("del", "", h.found), el("ins", "", swap(h, q, to))] : [el("mark", "", h.found)]), el("span", "", h.after.length > 56 ? `${h.after.slice(0, 56).replace(/[\s…]*[^\s…]*[\s…]*$/, "")}…` : h.after), ...(KIND[h.where] ? [el("span", "f-kind", KIND[h.where]!)] : []));
+        const h = this.hits[i], row = button("f-hit", () => { this.go(i); }, el("span", "", h.before.length > 26 ? "…" : "", this.drawn(h.near?.from, h.from) ?? (h.before.length > 26 ? h.before.slice(-26).replace(/^\S*\s/, "") : h.before)), ...(replacing && !h.fixed && !this.off.has(i) ? [el("del", "", h.found), el("ins", "", swap(h, q, to))] : [el("mark", "", h.found)]), el("span", "", this.drawn(h.to, h.near?.to) ?? (h.after.length > 56 ? h.after.slice(0, 56).replace(/[\s…]*[^\s…]*[\s…]*$/, "") : h.after), h.after.length > 56 ? "…" : ""), ...(KIND[h.where] ? [el("span", "f-kind", KIND[h.where]!)] : []));
         row.dataset.i = String(i);
         if (!replacing) return row;
         const c = el("input"); c.type = "checkbox"; c.checked = !h.fixed && !this.off.has(i); c.disabled = h.fixed; c.setAttribute("aria-label", `Replace ${h.before.slice(-20)}${h.found}${h.after.slice(0, 20)}`); if (h.fixed) c.title = "This is part of a command, so it can’t be replaced here";
@@ -173,6 +177,12 @@ export class Find {
     const k = this.chosen().length;
     this.swaps.replaceChildren(...(n && (replacing || document.activeElement === this.to) ? [Object.assign(button("act r-go", () => this.all(), replacing ? `Replace ${k === n && n > 1 ? "all " : ""}${k.toLocaleString("en-GB")}` : `Delete ${k === n && n > 1 ? "all " : ""}${k.toLocaleString("en-GB")}`), { disabled: !k }), button("act", () => this.one(), "Only this one")] : []));
     this.mark();
+  }
+  /** The words beside a result as they print, formulas and all. Null when they can't be read apart from the rest. */
+  private drawn(from: number | undefined, to: number | undefined): Node | null {
+    if (from === undefined || to === undefined || this.opts.code) return null;
+    const { state } = this.view, d = state.field(model).doc, src = state.sliceDoc(from, to), whole = [...d.wraps, ...d.objs].every((w) => w.to <= from || w.from >= to || (w.from >= from && w.to <= to) || ("open" in w && (w as { open: number; close: number }).open <= from && to <= (w as { open: number; close: number }).close));
+    return whole && balanced(src) && !/\n[ \t]*\n|[\ue000-\ue003]/.test(src) ? richText(src, d) : null;
   }
   /** Changes the one you are on, and goes to the next. */
   private one() {

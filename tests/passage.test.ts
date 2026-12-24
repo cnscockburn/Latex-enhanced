@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { compare } from "../src/diff";
 import { blend, settled, weave, type Both } from "../src/clash";
 import { suggest, type Version } from "../src/git";
 import { counterpart, passageAt, trace, type Past, type Step } from "../src/trace";
@@ -49,6 +50,17 @@ describe("a passage's history", () => {
 
 describe("clashes", () => {
   const base = "First one.\n\nThe cat sat on the mat today.\n\nLast one.\n";
+  it("takes a heading as the start of a passage, with no empty line above it", () => {
+    const base = "They slept for one night.\n\\section{Method}\nThirty people took part.\n\\end{document}\n", mine = base.replace("one night", "only one night"), ana = base.replace("one night", "a single night").replace("Thirty", "Forty");
+    expect(compare(base, ana).map((p) => ana.slice(p.at).split("\n")[0])).toEqual(["They slept for a single night.", "\\section{Method}"]);
+    const p = weave(base, mine, ana);
+    expect(p.filter((x) => typeof x !== "string")).toHaveLength(1);
+    expect(settled(p, ["Mine alone."])).toBe("Mine alone.\n\\section{Method}\nForty people took part.\n\\end{document}\n");
+    // Taking a section out never runs the paragraphs beside it together.
+    const long = "One.\n\\section{A}\nTwo.\n\nThree.\n\nFour.\n", cut = "One.\n\nThree.\n\nFour.\n";
+    expect(weave(long, cut, long.replace("Four", "4")).join("")).toBe("One.\n\nThree.\n\n4.\n");
+    expect(weave(long, long.replace("Four", "4"), cut).join("")).toBe("One.\n\nThree.\n\n4.\n");
+  });
   it("settles by itself whatever only one side changed", () => {
     expect(weave(base, base.replace("First", "A first"), base.replace("Last", "The last"))).toEqual(["A first one.\n\nThe cat sat on the mat today.\n\nThe last one.\n"]);
     expect(weave(base, base, `${base}\nNew.\n`)).toEqual([`${base}\nNew.\n`]);

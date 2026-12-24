@@ -91,7 +91,7 @@ export function targets(text: string, d: Doc): Target[] {
 }
 /** The words around a new cross-reference, given what is written before it. */
 export function refSource(t: Pick<Target, "kind">, label: string, before: string, clever: boolean): { cut: number; insert: string } {
-  const said = /(figures?|figs?\.|tables?|tab\.|sections?|sec\.|§|appendix|equations?|eqs?\.|theorems?|lemmas?|definitions?|chapters?|items?|and|or|to)([ ~]*)$/i.exec(before);
+  const said = /(figures?|figs?\.|tables?|tab\.|sections?|sec\.|§|appendix|equations?|eqs?\.|theorems?|lemmas?|definitions?|chapters?|items?|ref\{[^{}]*\}\)?,? (?:and|or|to))([ ~]*)$/i.exec(before);
   if (clever && !said) return { cut: 0, insert: `\\${/(^|[.?!]\s+)$/.test(before) ? "C" : "c"}ref{${label}}` };
   const cmd = t.kind === "Equation" ? "eqref" : "ref";
   if (said) return { cut: said[2].length, insert: `~\\${cmd}{${label}}` };

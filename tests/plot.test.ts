@@ -1,6 +1,6 @@
 import raw from "../src/sample.tex?raw";
 import { expect, it } from "vitest";
-import { formula, readPlot, setOption, ticks } from "../src/plot";
+import { axisOption, formula, marks, readPlot, setOption, ticks } from "../src/plot";
 
 const sample = raw.replace(/\r\n/g, "\n");
 const apply = (s: string, c: ReturnType<typeof setOption>) => (c ? s.slice(0, c.from) + c.insert + s.slice(c.to) : s);
@@ -34,3 +34,11 @@ it("leaves plots it does not understand alone", () => {
   expect(readPlot("\\includegraphics{a.png}")).toBeNull();
 });
 it("picks readable ticks", () => { expect(ticks(0, 150)).toEqual([0, 30, 60, 90, 120, 150]); expect(ticks(1, 1.8)).toEqual([1, 1.2, 1.4, 1.6, 1.8]); });
+
+it("reads and draws exact axes", () => {
+  const s = "\\begin{axis}[xmin=0, xmax=10, xtick distance=2.5, ymode=log]\\addplot coordinates {(0, 1) (5, 100) (10, 100000)};\\end{axis}", p = readPlot(s)!;
+  expect(p.set).toEqual({ x: { min: "0", max: "10", step: "2.5", log: false, list: null }, y: { min: "", max: "", step: "", log: true, list: null } });
+  expect(marks(p.xmin, p.xmax, p.set.x)).toEqual([0, 2.5, 5, 7.5, 10]);
+  expect(marks(p.ymin, p.ymax, p.set.y)).toEqual([1, 10, 100, 1000, 10000, 100000]);
+  expect(axisOption(s, "xtick distance", null)).toContain("[xmin=0, xmax=10, ymode=log]");
+});

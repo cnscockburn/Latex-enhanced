@@ -8,7 +8,7 @@ The app opens papers other people wrote, runs LaTeX and git on them, and can wri
 
 ## Trust
 
-A folder can contain code. None of it runs until you trust the folder, in a Windows dialog that the page can't answer. Papers you start in the app are trusted from the beginning. The list is in `%APPDATA%\io.github.cnscockburn.latex-enhanced\trusted.json`; delete a line to stop trusting a folder.
+A folder can contain code. None of it runs until you trust the folder, in a Windows dialog that the page can't answer. That includes papers you start in the app; its templates need nothing that asks. The list is in `%APPDATA%\io.github.cnscockburn.latex-enhanced\trusted.json`; delete a line to stop trusting a folder.
 
 It asks only for:
 
@@ -33,7 +33,10 @@ Tried, and already safe: leaving the paper's folder by `..`, links, short names 
 
 ## Known limits
 
+- An imported Markdown file can hold LaTeX. The commands known to read files, write files or change other commands are turned into words, but the list is not proof against everything. The new paper's folder is not trusted, so it can do no more than any other `.tex` file.
+- The app keeps the paragraphs of the last 60 Word files it saved, as plain text in its own data folder, so that changes can be brought back.
 - LaTeX can read any file you can, and print it in the PDF. Look at a stranger's PDF before you send it on.
+- Diagrams are drawn by LaTeX with the same limits as the PDF: no programs, nothing written outside the app's cache, and LuaLaTeX waits for trust. Opening a paper never draws them by itself until you have asked for it once in that paper, by choosing "Draw the diagrams" or opening Diagrams.
 - LaTeX can ask for a file on another computer when it makes pages, which can tell that computer who you are.
 - The page can change any existing file in an open folder, whatever its kind.
 - A paper built to do so (tens of thousands of unclosed brackets) can make typing slow.

@@ -18,7 +18,7 @@ const icon = (d: string) => { const g = s("svg", { viewBox: "0 0 20 20", width: 
 const button = (cls: string, run: () => void, ...x: (Node | string)[]) => { const b = el("button", cls, ...x); b.type = "button"; b.onclick = run; return b; };
 
 export interface Scene {
-  doc: Doc; text: string; root: string; name: string; missing: string[]; edited: Set<string>; /** Not in the folder until the paper is saved. */ fresh: Set<string>; now: string;
+  doc: Doc; text: string; root: string; name: string; /** The word count shown at the top of the paper. */ words: number; missing: string[]; edited: Set<string>; /** Not in the folder until the paper is saved. */ fresh: Set<string>; /** The file and the section you are in. */ now: string; region: number;
   /** Files in the folder that the paper doesn't use. */ loose: string[];
   /** Whether sections can have files of their own; if not, what to do about it. */ files: true | { name: string; run(): void } | null;
   go(x: Sheet): void; goAt(pos: number): void; actions: { name: string; hint?: string; /** Leaves the map open. */ stay?: boolean; run(): void }[];
@@ -119,15 +119,15 @@ export class PaperMap {
     const esc = button("act", () => this.close(), "Close");
     esc.title = "Esc";
     const run = x.actions.map((q) => { const b = button("act", () => (q.stay ? q.run() : this.close(q.run)), q.name); if (q.hint) b.title = q.hint; return b; });
-    const sum = [some(body.reduce((n, q) => n + q.words, 0), "word"), some(new Set(sheets.filter((q) => q.kind !== "missing").map((q) => q.path)).size, "file")].filter(Boolean).join(" in ");
+    const sum = [some(x.words, "word"), some(new Set(sheets.filter((q) => q.kind !== "missing").map((q) => q.path)).size, "file")].filter(Boolean).join(" in ");
     const count = (k: string) => (k === "Citation" ? (bib >= 0 ? cites.length : 0) : threads.filter((t) => t.kind === k).length);
-    const key = el("div", "m-key", ...KINDS.filter(([k]) => count(k)).map(([k, many]) => { const n = count(k), b = button("", () => { if (!this.off.delete(k)) this.off.add(k); this.draw(); this.box.querySelector<HTMLElement>(`.m-key [data-k="${k}"]`)?.focus(); }, (() => { const g = s("svg", { width: 22, height: 10, "aria-hidden": "true" }); g.append(s("path", { d: "M1 5h20", class: `thread k-${k}`, "stroke-width": 2 })); return g; })(), many, el("span", "p-hint", String(n))); b.dataset.k = k; b.setAttribute("aria-pressed", String(!this.off.has(k))); b.title = `${n} cross-reference${n === 1 ? "" : "s"} from one part of the paper to ${k === "Citation" ? "the reference list" : `${many.toLowerCase()} in another`}`; return b; }));
+    const key = el("div", "m-key", ...KINDS.filter(([k]) => count(k)).map(([k, many]) => { const n = count(k), b = button("", () => { if (!this.off.delete(k)) this.off.add(k); this.draw(); this.box.querySelector<HTMLElement>(`.m-key [data-k="${k}"]`)?.focus(); }, (() => { const g = s("svg", { width: 22, height: 10, "aria-hidden": "true" }); g.append(s("path", { d: "M1 5h20", class: `thread k-${k}`, "stroke-width": 2 })); return g; })(), many, el("span", "p-hint", this.off.has(k) ? `${n}, hidden` : String(n))); b.dataset.k = k; b.setAttribute("aria-pressed", String(!this.off.has(k))); b.title = `${n} cross-reference${n === 1 ? "" : "s"} from one part of the paper to ${k === "Citation" ? "the reference list" : `${many.toLowerCase()} in another`}`; return b; }));
     key.setAttribute("role", "group"); key.setAttribute("aria-label", "Links shown");
     const inner = el("div", "map-body", art, this.list, this.side);
     inner.onpointerleave = (e) => { if (e.pointerType === "mouse") this.light(null); };
     this.drawTray();
     const keep = this.box.scrollTop;
-    this.box.replaceChildren(el("div", "map-in", el("header", "", el("div", "", el("h2", "", x.name), el("p", "", sum)), el("div", "map-do", ...run, esc)), key, inner), this.tray);
+    this.box.replaceChildren(el("div", "map-in", el("header", "", el("div", "", el("h2", "", "Structure"), el("p", "", `${x.name}, ${sum}`)), el("div", "map-do", ...run, esc)), key, inner), this.tray);
     this.box.classList.toggle("wide", wide); this.box.style.setProperty("--art", `${W + 30}px`); this.box.scrollTop = keep;
     this.light(this.lit);
     if (this.naming) this.list.querySelector<HTMLElement>(".naming input")?.focus();
@@ -140,7 +140,7 @@ export class PaperMap {
     if (lines > 0 && q.inside.length) { sub.append(...q.inside.flatMap((z, k) => [...(k ? [el("i", "", " · ")] : []), richText(z.title, doc)])); sub.style.setProperty("-webkit-line-clamp", String(lines)); }
     const b = button(`leaf ${q.kind}`, () => { if (q.kind !== "missing") this.close(() => x.go(q)); }, el("span", "n", q.num), el("span", "words", el("span", "ttl", i === 0 ? "Title and abstract" : q.title ? richText(q.title, doc) : q.path.split("/").pop()!), file, ...(sub.childNodes.length ? [sub] : [])));
     if (q.kind === "missing") b.setAttribute("aria-disabled", "true");
-    if (q.path === x.now && (!q.part || !this.rows.length)) b.setAttribute("aria-current", "location");
+    if (this.a.sheets.findLastIndex((s, k) => s.path === x.now && (!k || s.region <= x.region)) === i) b.setAttribute("aria-current", "location");
     if (q.block) b.setAttribute("aria-keyshortcuts", "Alt+ArrowUp Alt+ArrowDown");
     b.onfocus = () => { if (b.matches(":focus-visible")) this.light(i); };
     const row = el("div", "m-row");
@@ -227,7 +227,7 @@ export class PaperMap {
   private drag(e: PointerEvent, load: Load, label: string) {
     if (e.button) return;
     e.preventDefault();
-    const ghost = el("div", "ghost", label), x0 = e.clientX, y0 = e.clientY;
+    const ghost = el("div", "carried", label), x0 = e.clientX, y0 = e.clientY;
     let at: Spot | null = null, moved = false, bin = false, y = y0;
     const place = () => { at = bin ? null : this.spotAt(y); this.point(at); };
     // Near an edge, the map scrolls to meet it.

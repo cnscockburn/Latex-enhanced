@@ -21,6 +21,7 @@ const PART = new Set("pre post non meta sub multi mis un re co de anti inter int
 const NO_PLURAL = new Set("informations evidences equipments softwares hardwares knowledges advices furnitures feedbacks researches homeworks machineries sceneries".split(" "));
 const bare = (w: string) => w.normalize("NFD").replace(/\p{M}/gu, "").normalize("NFC");
 
+import { certain } from "./slips";
 export class Speller {
   constructor(private mine: Book, private other: Book) {}
   private in(b: Book, w: string): boolean { return b.correct(w) || (bare(w) !== w && b.correct(bare(w))); }
@@ -43,6 +44,8 @@ export class Speller {
     const swap = w.replace(/i[sz](?=(e|ed|es|er|ers|ing|ation|ations|ational)$)/, (x) => (x === "is" ? "iz" : "is"));
     return swap !== w && this.built(this.other, swap) ? 0 : 1;
   }
+  /** What a misspelt word must be, if there is only one answer. */
+  fix(word: string): string | null { return this.check(word) === 1 ? certain(word, this.mine) : null; }
   /** The likeliest words first: swapped letters, then a doubled or missing one, then the rest. */
   suggest(word: string): string[] {
     const w = word.replace(/’/g, "'"), tail = /'s$/i.exec(w)?.[0] ?? "", base = tail ? w.slice(0, -tail.length) : w, l = base.toLowerCase(), up = base[0] !== base[0].toLowerCase();

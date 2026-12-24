@@ -63,7 +63,7 @@ export class Chooser {
       r.onpointermove = () => { if (this.at !== k) this.mark(k, false); };
       this.list.append(r);
     });
-    if (!this.shown.length) this.list.append(el("div", "none", "Nothing matches"));
+    if (!this.shown.length && q) this.list.append(el("div", "none", "Nothing matches"));
     this.o.filled?.(this.list, [...this.list.querySelectorAll<HTMLElement>(".c-row")]);
     this.mark(keep ? Math.min(this.at, Math.max(0, this.shown.length - 1)) : Math.max(0, q ? 0 : this.shown.some((c) => c.on) ? this.shown.findIndex((c) => c.on) : (this.o.first?.() ?? 0)));
   }

@@ -1,7 +1,7 @@
 /** Opening and saving, keeping everything the editor did not change exactly as it was. */
 import type { Git } from "./git";
 import type { Press } from "./pages";
-import { chooseFile, chooseFolder, inApp, makeFolder, recentPapers, rememberPaper, saveAs } from "./native";
+import { chooseFile, chooseFolder, choosePaperHome, inApp, makeFolder, paperHome, recentPapers, rememberPaper, saveAs } from "./native";
 
 export interface Format { bom: boolean; crlf: boolean }
 
@@ -28,7 +28,7 @@ interface DirHandle {
 }
 type Pickers = { showOpenFilePicker?(o: object): Promise<FileHandle[]>; showSaveFilePicker?(o: object): Promise<FileHandle>; showDirectoryPicker?(o: object): Promise<DirHandle> };
 const pick = globalThis as unknown as Pickers;
-const types = [{ description: "LaTeX", accept: { "text/x-tex": [".tex"] } }];
+const types = [{ description: "LaTeX", accept: { "text/x-tex": [".tex"] } }], reads = [{ description: "LaTeX and Markdown", accept: { "text/x-tex": [".tex"], "text/markdown": [".md", ".markdown"] } }];
 const quiet = async <T>(f: () => Promise<T>): Promise<T | null> => { try { return await f(); } catch (e) { if ((e as Error).name === "AbortError") return null; throw e; } };
 const bytesOf = async (f: File) => new Uint8Array(await f.arrayBuffer());
 type Bytes = Uint8Array<ArrayBuffer>;
@@ -43,6 +43,8 @@ export interface Place {
   /** .tex files at the top of the folder. */
   tex(): Promise<string[]>;
   pictures(): Promise<string[]>;
+  /** Every .bib file, in folders too. */
+  bibs?(): Promise<string[]>;
   /** Every .tex file, in folders too. */
   sources?(): Promise<string[]>;
   add?(path: string, b: Bytes): Promise<boolean>;
@@ -75,7 +77,7 @@ export function inFolder(dir: DirHandle): Place {
     async write(path, b) { const h = await at(path); if (!h) throw new Error(`${path} is no longer in the folder`); const w = await h.createWritable(); await w.write(b); await w.close(); seen.set(path, (await h.getFile()).lastModified); },
     async stale(path) { const f = await (await at(path))?.getFile(); return !!f && seen.has(path) && f.lastModified !== seen.get(path); },
     async tex() { const out: string[] = []; for await (const h of dir.values()) if (h.kind === "file" && h.name.toLowerCase().endsWith(".tex")) out.push(h.name); return out.sort(); },
-    pictures: () => within(PICTURE), sources: () => within(/\.tex$/i),
+    pictures: () => within(PICTURE), bibs: () => within(/\.bib$/i), sources: () => within(/\.tex$/i),
     async stamp(path) { return (await (await at(path))?.getFile())?.lastModified ?? null; },
     async remove(path) { const names = path.split("/"), last = names.pop()!; let d = dir; for (const n of names) d = await d.getDirectoryHandle(n); await d.removeEntry(last); },
     async add(path, b) {
@@ -98,7 +100,7 @@ export async function askFolder(near?: FileHandle | null): Promise<Place | null>
     i.onchange = () => {
       const files = new Map([...(i.files ?? [])].map((f) => [f.webkitRelativePath.split("/").slice(1).join("/"), f]));
       const within = (kind: RegExp) => async () => [...files.keys()].filter((p) => kind.test(p) && !p.split("/").some((x) => SKIP.test(x))).sort();
-      done({ name: i.files?.[0]?.webkitRelativePath.split("/")[0] ?? "", read: async (p) => { const f = files.get(p); return f ? bytesOf(f) : null; }, stale: async () => false, tex: async () => [...files.keys()].filter((p) => /^[^/]+\.tex$/i.test(p)).sort(), pictures: within(PICTURE), sources: within(/\.tex$/i) });
+      done({ name: i.files?.[0]?.webkitRelativePath.split("/")[0] ?? "", read: async (p) => { const f = files.get(p); return f ? bytesOf(f) : null; }, stale: async () => false, tex: async () => [...files.keys()].filter((p) => /^[^/]+\.tex$/i.test(p)).sort(), pictures: within(PICTURE), bibs: within(/\.bib$/i), sources: within(/\.tex$/i) });
     };
     i.oncancel = () => done(null);
     i.click();
@@ -107,25 +109,37 @@ export async function askFolder(near?: FileHandle | null): Promise<Place | null>
 
 /** Whether a new folder can be made here. */
 export const canMake = () => inApp || !!pick.showDirectoryPicker;
-/** Asks where, and makes a new folder there. It never uses one that already exists. */
-export async function newFolder(name: string): Promise<Place | null> {
-  if (inApp) return makeFolder(name);
+let home: DirHandle | null = null;
+/** The folder new papers go in, by name, if one has been chosen. */
+export const newHome = async () => (inApp ? paperHome() : home?.name ?? null);
+/** Asks which folder new papers go in. Null if none was chosen. */
+export async function chooseHome(): Promise<string | null> {
+  if (inApp) return choosePaperHome();
   const d = await quiet(() => pick.showDirectoryPicker!({ mode: "readwrite" }));
-  if (!d) return null;
-  for await (const h of d.values()) if (h.name.toLowerCase() === name.toLowerCase()) throw new Error(`There is already something called ${name} in ${d.name}. Change the title, or choose somewhere else.`);
-  return inFolder(await d.getDirectoryHandle(name, { create: true }));
+  if (d) home = d;
+  return d?.name ?? null;
+}
+/** Makes a folder for a new paper. It never uses one that already exists: a number is added to the name instead. */
+export async function newFolder(name: string): Promise<Place> {
+  if (inApp) return makeFolder(name);
+  if (!home) throw new Error("Choose a folder to keep the paper in first");
+  const had = new Set<string>();
+  for await (const h of home.values()) had.add(h.name.toLowerCase());
+  let as = name;
+  for (let n = 2; had.has(as.toLowerCase()); n++) as = `${name}-${n}`;
+  return inFolder(await home.getDirectoryHandle(as, { create: true }));
 }
 
 export interface Opened { name: string; bytes: Uint8Array; handle: FileHandle | null; place?: Place }
 export async function open(): Promise<Opened | null> {
   if (inApp) { const f = await chooseFile(); return f && { name: f.root, bytes: (await f.place.read(f.root))!, handle: null, place: f.place }; }
   if (pick.showOpenFilePicker) {
-    const h = (await quiet(() => pick.showOpenFilePicker!({ types })))?.[0];
+    const h = (await quiet(() => pick.showOpenFilePicker!({ types: reads })))?.[0];
     return h ? { name: h.name, bytes: await bytesOf(await h.getFile()), handle: h } : null;
   }
   return new Promise((done) => {
     const i = document.createElement("input");
-    i.type = "file"; i.accept = ".tex";
+    i.type = "file"; i.accept = ".tex,.md,.markdown";
     i.onchange = async () => { const f = i.files?.[0]; done(f ? { name: f.name, bytes: await bytesOf(f), handle: null } : null); };
     i.oncancel = () => done(null);
     i.click();
@@ -134,10 +148,12 @@ export async function open(): Promise<Opened | null> {
 
 export function download(bytes: Bytes, name: string) {
   const a = document.createElement("a");
-  a.href = URL.createObjectURL(new Blob([bytes], { type: "text/x-tex" }));
+  a.href = URL.createObjectURL(new Blob([bytes], { type: /\.(tex|bib|md)$/i.test(name) ? "text/plain" : "application/octet-stream" }));
   a.download = name.split("/").pop()!; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
+/** Asks for a file to read. Null if none was chosen. */
+export const askFile = (accept: string) => new Promise<File | null>((done) => { const i = document.createElement("input"); i.type = "file"; i.accept = accept; i.onchange = () => done(i.files?.[0] ?? null); i.oncancel = () => done(null); i.click(); });
 /** Saves one file on its own. Returns where it went, or null if the person cancelled. */
 export async function save(bytes: Bytes, name: string, handle: FileHandle | null, as = false): Promise<{ name: string; handle: FileHandle | null; place?: Place } | null> {
   if (inApp) { const f = await saveAs(bytes, name, "Save as"); return f && { name: f.root, handle: null, place: f.place }; }

@@ -13,6 +13,7 @@ import { matching, targetList } from "./reflist";
 import { leads } from "./gather";
 import { inWords, pasted } from "./typing";
 import { blankTable, tableOf } from "./grid";
+import { figureOf } from "./diagrams";
 import { figure, fileStem } from "./pictures";
 import { safe } from "./piece";
 import { picture, type Picture } from "./images";
@@ -22,10 +23,12 @@ import { blankGraph, type Change } from "./plot";
 import { el, math, richText } from "./render";
 
 export interface Shop {
+  /** Opens the box to write a task, or a suggested edit, about where the cursor is. */ task(): void; suggest(): void;
   /** The paper's pictures, or null when only one file is open. */
   pictures(): Promise<Picture[] | null>;
   /** Copies a picture into the paper's folder and gives its name. Missing if the folder can't be written to. */
   keep: ((f: File, as?: string) => Promise<string>) | null;
+  /** Opens the diagrams, to choose or make one. */ diagram(done: (name: string) => void): void;
   findFolder(): void;
   /** A name no file in the folder has, for a first .bib file. Null with no folder. */
   newBib(): Promise<string | null>;
@@ -159,7 +162,7 @@ export class Adder {
   private matches(): Choice[] {
     const q = this.slash ? this.query() ?? "" : "", at = this.slash?.from ?? 0, mid = !!this.view.state.sliceDoc(this.view.state.doc.lineAt(at).from, at).trim();
     // Laid out in rows of four: headings and lists, things on their own line, things within a sentence, the rest.
-    const ORDER = ["Section", "Subsection", "List", "Numbered list", "Equation", "Table", "Picture", "Graph", "Citation", "Cross-reference", "Footnote", "Maths", "Link", "Quotation", "Task", "Note"], place = (t: Thing) => (ORDER.indexOf(t.name) + 100) % 100;
+    const ORDER = ["Section", "Subsection", "List", "Numbered list", "Equation", "Table", "Picture", "Graph", "Citation", "Cross-reference", "Footnote", "Maths", "Link", "Quotation", "Task", "Suggested edit", "Note"], place = (t: Thing) => (ORDER.indexOf(t.name) + 100) % 100;
     // In the middle of a sentence, what goes in sentences comes first.
     const list = this.things().filter((t) => !this.slash?.inline || t.inline).sort((a, b) => (mid ? Number(!!b.inline) - Number(!!a.inline) : 0) || (q ? 0 : place(a) - place(b)));
     const row = (t: Thing, args: string): Choice => ({ name: t.name, cls: "thing", run: () => { this.cut(); t.run(args); }, nodes: () => [el("span", "face", t.face()), el("span", "c-text", t.name)] });
@@ -167,7 +170,9 @@ export class Adder {
     const hit = list.filter((t) => (q || !t.deep) && fits(q, `${t.name} ${t.also}`) && rank(t) < 3).sort((a, b) => (q ? rank(a) - rank(b) : 0));
     if (hit.length || !/\s/.test(q)) return hit.map((t) => row(t, ""));
     const [first, ...rest] = q.split(/\s+/);
-    return list.filter((t) => t.args && `${t.name} ${t.also}`.toLowerCase().split(" ").some((x) => x.startsWith(first.toLowerCase()))).sort((a, b) => Number(b.also.split(" ").includes(first.toLowerCase())) - Number(a.also.split(" ").includes(first.toLowerCase()))).slice(0, 1).map((t) => row(t, rest.join(" ")));
+    // Its own name counts for more than another word for it: “table 4 × 3” is a table, not a reference to one.
+    const f = first.toLowerCase(), near = (t: Thing) => (t.name.toLowerCase() === f ? 0 : t.also.split(" ").includes(f) ? 1 : t.name.toLowerCase().startsWith(f) ? 2 : 3);
+    return list.filter((t) => t.args && terms(t).some((x) => x.startsWith(f))).sort((a, b) => near(a) - near(b)).slice(0, 1).map((t) => row(t, rest.join(" ")));
   }
   /** Takes the /words back out, leaving no trace in undo. */
   private cut() {
@@ -193,13 +198,15 @@ export class Adder {
       { group: W, name: "List", also: "bullets bulleted itemize points", face: draw("M11 8h12M11 14h12M11 20h9M6 8h.01M6 14h.01M6 20h.01"), run: () => this.put("\\begin{itemize}\n  \\item \n\\end{itemize}", true, { caret: 24 }) },
       { group: W, name: "Numbered list", also: "enumerate steps", face: face("1. 2."), run: () => this.put("\\begin{enumerate}\n  \\item \n\\end{enumerate}", true, { caret: 26 }) },
       { group: W, name: "Quotation", also: "quote block", face: face("“", "big"), run: () => env("quote") },
-      { group: W, name: "Task", also: "todo to do comment reminder source check reword expand ask", face: face("☐"), hint: "or /task source", args: true, run: (a) => this.task(a) },
-      { group: W, name: "Note", also: "comment reminder private remark", face: face("✎"), hint: "or type %%", run: () => this.note() },
+      { group: W, name: "Task", also: "todo to do comment reminder source check reword expand ask", face: face("☐"), hint: "never printed", args: true, run: (a) => this.task(a) },
+      { group: W, name: "Suggested edit", also: "change reword rewrite revise propose track changes", face: face("±"), hint: "never printed", run: () => this.shop.suggest() },
+      { group: W, name: "Note", deep: true, also: "comment reminder private remark", face: face("✎"), hint: "or type %%", run: () => this.note() },
       { group: W, name: "Aim of this section", deep: true, also: "purpose goal point plan", face: face("◎"), run: () => this.aim() },
       { group: S, name: "Equation", also: "maths math formula display align", face: face("∑", "big"), run: () => this.put("\\begin{equation}\n  x = y\n\\end{equation}", true) },
       { group: S, name: "Table", also: "grid cells tabular rows", face: draw("M5 6.5h18M5 11h18M5 21.5h18M5 16.2h18M12 11v10.5"), hint: "or /table 4 × 3", args: true, run: (a) => { const m = /(\d+)\s*(?:[x×*,]|by)?\s*(\d+)?/i.exec(a); if (!m) { this.pickSize(); return; } this.put(blankTable(Math.min(60, Number(m?.[1] ?? 4)), Math.max(1, Math.min(12, Number(m?.[2] ?? 3)))), true, { packages: ["booktabs"] }); } },
       { group: S, name: "Picture", also: "figure image photo png pdf includegraphics", face: draw("M5 6h18v16H5zM5 18l5.5-5 4.5 4.5 3-2.5 5 4M17.5 10.5h.01"), args: true, run: (a) => this.pickPicture(this.caret, "", (n) => this.figure([n]), a) },
       { group: S, name: "Graph", also: "plot chart figure pgfplots line data", face: draw("M6 5v17h17M9 18c4 0 5-9 13-10"), run: () => this.put(blankGraph, true, { packages: ["pgfplots"] }) },
+      { group: S, name: "Diagram", also: "tikz drawing flowchart figure boxes arrows tree", face: draw("M5 5.5h7v5H5zM16 17.500h7v5h-7zM12 8h7.500v9.500"), run: () => this.shop.diagram((n) => this.put(figureOf(n), true)) },
       { group: S, name: "Code", deep: true, also: "verbatim listing program", face: face("{ }", "mono"), run: () => env("verbatim") },
       { group: I, inline: true, name: "Citation", also: "cite reference bibliography source doi paper", face: face(d.numeric ? "[1]" : "(a)"), hint: "or /cite and a name", args: true, run: (a) => this.pickWorks(this.caret, [], (keys, bib) => { const c = keys.join(","); this.put(`${citeCommand(this.text(), this.doc)}{${c}}`, false, { extra: bib, open: !!bib.length }); }, a) },
       { group: I, inline: true, name: "New reference", deep: true, also: "add doi arxiv bibtex import paper source citation", face: face("+1"), hint: "DOI, link or title", run: () => this.addWorks(this.caret, "", true) },
@@ -238,6 +245,7 @@ export class Adder {
     this.show("New table", dom, this.caret);
     dom.focus({ preventScroll: true });
   }
+  diagram(name: string) { this.put(figureOf(name), true); }
   figure(names: string[], caption = "") { this.put(figure(names, caption), true, { packages: ["graphicx"], open: !caption }); }
   /** New pictures: says what they show and what to call them, then puts them in as one figure. */
   keep(files: File[]) {
@@ -355,6 +363,7 @@ export class Adder {
   private note() { this.put("% NOTE: ", true, { caret: 8 }); }
   /** Something to do about this paragraph. A kind can follow, as in “/task source”. */
   private task(kind: string) {
+    if (!kind.trim()) { this.shop.task(); return; }
     const { state } = this.view, tag = /^\s*(source|check|expand|reword|ask)\b/i.exec(kind)?.[1].toLowerCase() ?? "", { change, caret } = addNote(state.doc.toString(), this.doc, state.selection.main.head, { kind: "todo", tag, text: tag ? kind.trim().slice(tag.length) : kind });
     this.view.dispatch({ changes: change, selection: { anchor: caret }, scrollIntoView: true, userEvent: "input", annotations: exact.of(true) });
     this.view.focus();

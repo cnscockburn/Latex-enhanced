@@ -2,11 +2,11 @@ import { EditorState } from "@codemirror/state";
 import { expect, it } from "vitest";
 import { withoutNotes } from "../src/bundle";
 import { extensions, notesIn } from "../src/editor";
-import { flagsIn } from "../src/flags";
+import { flagsIn, longFor, weight } from "../src/flags";
 import { acceptEdit, addNote, changeNote, quieten, readNotes, rejectEdit, removeNote, wordsAt } from "../src/notes";
 import { parse } from "../src/parse";
 import type { Change } from "../src/plot";
-import { checks } from "../src/ready";
+import { checks, names } from "../src/ready";
 import { seen } from "../src/seen";
 import { survey } from "../src/survey";
 
@@ -20,7 +20,7 @@ const prints = (s: string) => s.replace(/^[ \t]*%[^\n]*\n/gm, "").replace(/(?<!\
 
 it("reads tasks, their words, replies and state", () => {
   const s = wrap("The period is nearly\nconstant for small swings.\n% TODO(Ana) [x] [source]: Who said so?\n%   | nearly constant\n%   >(Ben) Huygens.\n%   > Agreed.\n% NOTE: plain"), [n, m] = notes(s);
-  expect(n).toMatchObject({ kind: "todo", by: "Ana", done: true, tag: "source", label: "Source", text: "Who said so?", quote: "nearly constant", replies: [{ by: "Ben", text: "Huygens." }, { by: "", text: "Agreed." }] });
+  expect(n).toMatchObject({ kind: "todo", by: "Ana", done: true, tag: "source", label: "Find a source", text: "Who said so?", quote: "nearly constant", replies: [{ by: "Ben", text: "Huygens." }, { by: "", text: "Agreed." }] });
   expect(s.slice(n.on!.from, n.on!.to)).toBe("nearly\nconstant");
   expect(m).toMatchObject({ kind: "note", text: "plain", quote: null });
 });
@@ -77,6 +77,7 @@ it("takes whole commands, and the sentence under the cursor", () => {
   const s = wrap("First one, by Smith et al. in 1999. Now \\emph{see this} here. Last."), d = parse(s), say = (a: number, b: number) => { const w = wordsAt(s, d, a, b); return w && s.slice(w.from, w.to); };
   expect(say(s.indexOf("this}"), s.indexOf("here") + 4)).toBe("\\emph{see this} here");
   expect(say(s.indexOf("see"), s.indexOf("see") + 3)).toBe("see");
+  expect(say(s.indexOf("irst"), s.indexOf("by") + 1)).toBe("First one, by");
   expect(say(s.indexOf("here"), s.indexOf("here"))).toBe("Now \\emph{see this} here.");
   expect(say(s.indexOf("Smith"), s.indexOf("Smith"))).toBe("First one, by Smith et al. in 1999.");
   expect(say(s.indexOf("Last") + 5, s.indexOf("Last") + 5)).toBe("Last.");
@@ -90,7 +91,7 @@ it("never lets typing or Enter fall into the lines hidden under a task", () => {
   const st = make(end), typed = st.update(st.replaceSelection("Hi"), { userEvent: "input.type" }).state.doc.toString();
   expect(typed).toContain("The old words.Hi\n% EDIT: why\n%   - old\n%   + new\n\nNext.");
   const t = s.replace("% EDIT: why\n%   - old\n%   + new", "% TODO: why\n%   | old"), u = EditorState.create({ doc: t, selection: { anchor: t.indexOf("| old") + 5 }, extensions: extensions() });
-  expect(u.update(u.replaceSelection("a\nb"), { userEvent: "input.paste" }).state.doc.toString()).toContain("% TODO: whya b\n%   | old\n\nNext.");
+  expect(u.update(u.replaceSelection("a\nb"), { userEvent: "input.paste" }).state.doc.toString()).toContain("The old words.a\nb\n% TODO: why\n%   | old\n\nNext.");
   expect(notesIn(st)).toHaveLength(1);
 });
 
@@ -109,11 +110,45 @@ it("keeps quiet about what is fine", () => {
   expect(flags("\\begin{abstract}\nPrevious studies have shown this.\n\\end{abstract}")).toEqual([]);
   expect(flags("$x$ $x$ and \\texttt{TODO} e.g. Smith. A well-known, long-term plan. In the long term we wait.")).toEqual([]);
 });
+it("finds sentences that were never finished, and openings with no one in them", () => {
+  const said = (s: string) => flags(s).map((f) => f[0]);
+  expect(said("Although the effect was small.")).toEqual(["loose"]);
+  expect(said("It moved. Which was a surprise to us.")).toEqual(["loose"]);
+  expect(said("We then looked closely at the.")).toEqual(["loose"]);
+  expect(said("This paragraph stops here with no mark at all")).toEqual(["loose"]);
+  expect(said("Using a survey, the results show a change.")).toEqual(["dangling"]);
+  // Complete sentences, headings of lists, and words before an equation.
+  expect(said("Although it was small, we saw it. Because it rained we stayed inside. Which of them matters is unclear. Using a survey, we found a change.")).toEqual([]);
+  expect(said("The period of the swing is then given by\n\\[x\\]")).toEqual([]);
+  expect(said("\\begin{itemize}\n\\item One thing with no full stop at the end\n\\end{itemize}")).toEqual([]);
+});
+it("judges a long sentence by the others in the paper", () => {
+  expect(longFor([50, 60])).toBe(45);
+  expect(longFor(Array.from({ length: 40 }, (_, i) => 10 + (i % 5)))).toBe(35);
+  expect(longFor(Array.from({ length: 40 }, (_, i) => 20 + (i % 25)))).toBeGreaterThan(45);
+  expect(weight("one two (three four) five")).toBe(3);
+  expect(weight("one two three four; five six")).toBe(5);
+});
+it("keeps comments out of the author's name", () => {
+  const s = wrap("Words.", "\\title{T}\\author{% Ana\nAna Reyes % first\n}\n");
+  expect(names(s, parse(s))[0].say).toBe("The title page names Ana Reyes");
+});
+it("puts a task beside its paragraph and folds its lines away", () => {
+  const s = wrap("One.\n\nTwo starts\nhere.\n% TODO: a\n%   > b\n\n\\section{S}\n% AIM: c"), [a, aim] = notes(s);
+  expect(a.host).toBe(s.indexOf("Two starts")); expect(s.slice(a.fold!, a.to)).toBe("\n% TODO: a\n%   > b");
+  expect(aim.host).toBeNull();
+});
+it("lists a missing label once", () => {
+  const s = wrap("See \\ref{fig:none}."), d = parse(s), miss = (key: string) => ({ kind: "stop" as const, say: `Nothing is labelled “${key}”.`, miss: "label" as const, key, raw: "" });
+  const pdf = (keys: string[]) => checks({ text: s, doc: d, notes: [], flags: [], issues: survey(s, d, "main.tex", []).issues, rules: { limit: 0, blind: false }, words: 2, slips: 0, problems: keys.map(miss), press: true, pictures: [], missing: [] }).find((c) => c.name === "PDF");
+  expect(pdf(["fig:none"])?.state).toBe("ok");
+  expect(pdf(["fig:none", "fig:other"])).toMatchObject({ state: "fix", say: "1 problem" });
+});
 it("gathers what is left before submitting", () => {
   const s = wrap("Our previous work was good.\n% TODO: finish\n\n\\todo{shown}\n\nSee \\ref{fig:none}.\n\n\\section*{Acknowledgements}\nThanks.", "\\title{T}\\author{Ana Reyes}\n"), d = parse(s);
   const run = (limit: number, blind: boolean) => new Map(checks({ text: s, doc: d, notes: readNotes(s, d), flags: flagsIn("", parse(""), []), issues: survey(s, d, "main.tex", []).issues, rules: { limit, blind }, words: 120, slips: 0, problems: null, press: false, pictures: ["a.png"], missing: [] }).map((c) => [c.name, c]));
   const c = run(100, true);
-  expect(c.get("Tasks")).toMatchObject({ state: "fix", say: "1 task not done" });
+  expect(c.get("Tasks")).toMatchObject({ state: "look", say: "1 task not done" });
   expect(c.get("Comments that print")?.state).toBe("fix");
   expect(c.get("Citations and cross-references")?.state).toBe("fix");
   expect(c.get("Length")?.say).toBe("20 words over the limit");

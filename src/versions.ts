@@ -1,5 +1,6 @@
 /** What has changed in the paper, its history, and sharing it: git, shown as prose. */
-import { compare, type Passage, type Piece } from "./diff";
+import { compare, type Passage } from "./diff";
+import { changesIn, drawPassage, headed } from "./passage";
 import { settled, weave, type Part } from "./clash";
 import { ago, needsTrust, plainly, since, suggest, under, type Changed, type Choice, type Clash, type Git, type How, type Milestone, type Status, type Version } from "./git";
 import type { Doc } from "./parse";
@@ -14,7 +15,7 @@ export interface Desk {
   read(path: string): Promise<Uint8Array | null>;
   /** Whether a file belongs to this paper, rather than only sharing its folder. */ ours(path: string): boolean;
   /** Saves the paper. False if it couldn't, or the person thought better of it. */ save(): Promise<boolean>;
-  reload(): Promise<void>; bringBack(v: Version): Promise<void>; goTo(path: string, near: string): void;
+  reload(): Promise<void>; bringBack(v: Version): Promise<void>; /** Shows a place in the paper: a line of a file, the words to look for near it, and how far past them the change is. */ goTo(path: string, line: number, near: string, past: number): void;
   /** The person has shared this paper from here, so the app may look for news of it by itself. */ shared(): void;
 }
 /** A passage of the paper, and how to put another wording in its place. */
@@ -23,34 +24,10 @@ export interface Told { text: string; path: string; use(was: string): void }
 interface Pick { path: string; how: "mine" | "theirs" | "blend" | "own" | null; own: string; held: boolean }
 interface Settling { git: Git; clash: Clash; files: { path: string; crlf: boolean; parts: Part[] | null; mine: string; theirs: string; picks: Pick[] }[] }
 const TEXT = /\.(tex|bib|sty|cls|bst|txt|md|csv)$|(^|\/)\.gitignore$/i, SAID: Record<How, string> = { A: "New", M: "Changed", D: "Removed", U: "Unfinished merge" };
-const CODE = /\\(begin|end|usepackage|documentclass|includegraphics|(re)?newcommand|def|bibliography|input|include|label|toprule|midrule|hline|item)\b|(?<!\\)&|^\s*%/m;
 const words = (b: Uint8Array | null) => (b ? new TextDecoder().decode(b).replaceAll("\r\n", "\n") : "");
 const button = (cls: string, run: () => void, ...x: (Node | string)[]) => { const b = el("button", cls, ...x); b.type = "button"; b.onclick = run; return b; };
 const many = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
-/** An unchanged heading line, with its label. */
-const HEAD = /^\s*\\(?:chapter|(?:sub){0,2}section)\*?\{(?:[^{}\n]|\{[^{}\n]*\})*\}[ \t]*(?:\n?[ \t]*\\label\{[^}\n]*\})?[ \t]*\n/;
-/** One changed passage as it reads, with what went struck out and what came underlined. */
-export function drawPassage(p: Passage, path: string, text: string, doc: Doc): { code: boolean; nodes: (Node | string)[] } {
-  // The abstract is prose, so its wrapping isn’t shown unless that is what changed.
-  const plain = /\\(begin|end)\{abstract\}/, abstract = /\.tex$/i.test(path) && p.pieces.some((x) => plain.test(x.t)) && p.pieces.every((x) => !x.s || !plain.test(x.t));
-  if (abstract) p = { ...p, pieces: p.pieces.map((x) => ({ ...x, t: x.t.replace(/\s*\\(begin|end)\{abstract\}\s*/g, "") })) };
-  // A heading straight above a paragraph is named over it, so the paragraph still reads as prose.
-  const top = p.pieces[0], head = top && !top.s && /\.tex$/i.test(path) ? HEAD.exec(top.t)?.[0].length ?? 0 : 0;
-  if (head) p = { at: p.at + head, pieces: [{ ...top, t: top.t.slice(head) }, ...p.pieces.slice(1)].filter((x) => x.t) };
-  const all = p.pieces.map((x) => x.t).join(""), code = !/\.tex$/i.test(path) || CODE.test(all), nodes: (Node | string)[] = [];
-  const draw = (x: Piece, first: boolean, last: boolean): Node | string => {
-    // Long stretches that didn't change are cut short, keeping the words beside the change.
-    let t = x.t;
-    if (!x.s && t.length > 260) { const l = t.slice(0, 110).replace(/\S*$/, ""), r = t.slice(-110).replace(/^\S*/, ""); t = `${first ? "" : l}… ${last ? "" : r}`; if ((t.match(/(?<!\\)\$/g)?.length ?? 0) % 2 || /\\[a-z]*\s*…|\{[^}]*…/.test(t)) t = x.t; }
-    const body: Node = code ? document.createTextNode(t) : richText(t, doc), inside = !code && t.trim() && !body.textContent!.trim() ? document.createTextNode(t) : body;
-    return x.s ? el(x.s < 0 ? "del" : "ins", "", inside) : el("span", "", inside);
-  };
-  const near = abstract ? "Abstract" : under(text, p.at);
-  if (near && !code) nodes.push(el("span", "v-where", richText(near, doc)));
-  nodes.push(...p.pieces.map((x, i) => draw(x, i === 0, i === p.pieces.length - 1)));
-  return { code, nodes };
-}
 export class Versions {
   private box = el("dialog", "map vers");
   private get: (() => Desk) | null = null;
@@ -67,8 +44,12 @@ export class Versions {
   private files: Changed[] = [];
   private on = new Set<string>();
   private lit: string | null = null;
+  /** The box to tick beside a file, when there is more than one. */ private tick: ((f: Changed) => HTMLElement) | null = null;
   private turn = 0;
   private busy = false;
+  /** The changes on show, in order, for stepping through them in the paper. */ private trail: { path: string; line: number; near: string; past: number }[] = [];
+  /** The change to come back to. */ private resume: number | null = null;
+  private tour = el("div", "tour");
   private news = el("p", "news");
   private main = el("div", "v-main");
   private side = el("nav", "tell");
@@ -76,6 +57,7 @@ export class Versions {
   constructor(private back: () => void) {
     document.body.append(this.box);
     this.box.setAttribute("aria-label", "Changes to this paper"); this.side.setAttribute("aria-label", "History"); this.news.setAttribute("role", "status");
+    this.tour.hidden = true; this.tour.setAttribute("role", "toolbar"); this.tour.setAttribute("aria-label", "Changes in the paper"); document.body.append(this.tour);
     this.said.rows = 1; this.said.placeholder = "What did you change?"; this.said.setAttribute("aria-label", "What did you change?");
     this.said.onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void this.commit(); } };
     this.said.onfocus = () => { if (this.hint && this.said.value === this.hint) this.said.select(); };
@@ -85,9 +67,21 @@ export class Versions {
   get open() { return this.box.open; }
   private close() { this.box.close(); this.back(); }
   private tell(t: string, bad = false) { this.news.textContent = t; this.news.classList.toggle("bad", bad); }
+  /** Leaves the paper's own view as it was: another paper is open, or the person is done. */
+  leave() { this.tour.hidden = true; this.resume = null; }
+  /** Shows one change where it is in the paper, with a way to the next and back to the list. */
+  private follow(i: number) {
+    const t = this.trail[i], n = this.trail.length;
+    if (!t) return;
+    if (this.box.open) this.close();
+    const step = (by: number, name: string) => { const b = button("act", () => this.follow(i + by), name); b.disabled = !this.trail[i + by]; return b; }, x = button("act", () => { this.leave(); this.back(); }, "Done");
+    this.tour.replaceChildren(button("act r-go", () => { this.resume = i; void this.show(this.get!); }, "Back to Changes"), el("span", "", `Change ${i + 1} of ${n}`), step(-1, "Previous"), step(1, "Next"), x);
+    this.tour.hidden = false; this.x.goTo(t.path, t.line, t.near, t.past);
+  }
   async show(get: () => Desk) {
     if (this.box.open) return;
-    this.get = get; this.lit = null; this.with = ""; this.tell("");
+    this.tour.hidden = true;
+    this.get = get; if (this.resume === null) { this.lit = null; this.with = ""; } this.tell("");
     this.box.replaceChildren(el("div", "map-in", el("p", "quiet", "Loading history…"))); this.box.showModal();
     await this.fresh(true);
   }
@@ -123,16 +117,16 @@ export class Versions {
     const st = this.st, acts: Node[] = [];
     if (!st) {
       this.box.replaceChildren(el("div", "map-in", el("header", "", el("h2", "", "Changes"), el("div", "map-do", button("act", () => this.close(), "Close"))), this.news,
-        el("div", "v-none", el("p", "", `${this.x.name} has no version history yet. Start one to see what changed, restore earlier versions and share the paper through GitHub.`), button("act r-go", () => void this.doing("Setting up…", async () => { await this.x.git.init(); return "Version history started. Commit to save the first version."; }), "Start version history"))));
+        el("div", "v-none", el("p", "", `${this.x.name} has no version history yet. With one, you can save a version whenever you like, see what has changed since, go back to any earlier wording, and work on the paper with other people.`), button("act r-go", () => void this.doing("Setting up…", async () => { await this.x.git.init(); return "Version history started. Save the first version to begin."; }), "Start version history"))));
       return;
     }
     if (this.settling) { this.settle(this.settling); return; }
     const news = this.marks.filter((m) => !m.sent).length;
-    if (st.upstream) acts.push(button("act", () => void this.pull(), "Pull"));
-    if (st.remote && st.branch && !st.first && (st.ahead || !st.upstream || news)) acts.push(button("act", () => void this.push(), "Push"));
+    if (st.upstream) acts.push(Object.assign(button("act", () => void this.pull(), "Get changes"), { title: "Brings in what other people have sent" }));
+    if (st.remote && st.branch && !st.first && (st.ahead || !st.upstream || news)) acts.push(Object.assign(button("act", () => void this.push(), "Send changes"), { title: "Sends your saved versions to the people you share with" }));
     if (!st.remote && !st.first) { const b = button("act", () => this.share(), "Connect to GitHub"); acts.push(b); }
-    const where = !st.remote ? "only on this computer" : !st.upstream ? "not pushed yet" : [st.ahead && `${many(st.ahead, "commit")} to push`, st.behind && `${st.behind} to pull`, !st.ahead && news && `${many(news, "milestone")} to push`].filter(Boolean).join(", ") || "all pushed";
-    this.box.replaceChildren(el("div", "map-in", el("header", "", el("div", "", el("h2", "", "Changes"), el("p", "", `${this.x.name}${st.branch ? `, on ${st.branch}` : ", not on a branch"}: ${where}`)), el("div", "map-do", ...acts, button("act", () => this.close(), "Close"))), this.news, el("div", "lib-body", this.main, this.side)));
+    const where = !st.remote ? "only on this computer" : !st.upstream ? "not sent to anyone yet" : [st.ahead && `${many(st.ahead, "version")} to send`, st.behind && `${st.behind} new from others`, !st.ahead && news && `${many(news, "milestone")} to send`].filter(Boolean).join(", ") || "everything has been sent";
+    this.box.replaceChildren(el("div", "map-in", el("header", "", el("div", "", el("h2", "", "Changes"), el("p", "", `${this.x.name}${!st.branch ? ", not on a branch" : /^(main|master)$/.test(st.branch) ? "" : `, on the branch ${st.branch}`}: ${where}`)), el("div", "map-do", ...acts, button("act", () => this.close(), "Close"))), this.news, el("div", "lib-body", this.main, this.side)));
     this.history();
     void this.draw();
     const at = document.activeElement;
@@ -142,8 +136,10 @@ export class Versions {
     const st = this.st!, pick = (id: string | null) => () => { this.lit = id; this.with = ""; this.tell(""); for (const b of this.side.querySelectorAll<HTMLElement>("button")) b.setAttribute("aria-current", String((b.dataset.id ?? "") === (id ?? ""))); void this.draw(); this.box.scrollTop = 0; };
     const row = (id: string | null, title: string, sub: string, cls = "") => { const b = button(`v-row ${cls}`, pick(id), el("span", "v-t", title), el("span", "v-s", sub)); if (id) b.dataset.id = id; b.setAttribute("aria-current", String(id === this.lit)); return b; };
     const ours = this.files.filter((f) => this.x.ours(f.path)).length;
-    this.side.replaceChildren(row(null, "Now", ours ? `${many(ours, "file")} changed` : "Nothing new to commit", "now"), ...this.log.map((v) => {
-      const m = this.marksOn(v.id), said = [ago(v.when), v.email === st.email ? "" : v.who, v.sent || !st.upstream ? "" : "not pushed"].filter(Boolean).join(", ");
+    const help = el("details", "v-help", el("summary", "", "How versions work"), ...["A version is a copy of the whole paper as it was at one moment. Save one when you finish something, such as a section.", "Choose a version in this list to see what changed in it, compare it with another, or restore it.", "A milestone is a version with a name, such as “Submitted to journal”.", "Send changes shares your versions with the people you work with. Get changes brings in theirs.", "This is git. There, a version is called a commit, sending is a push and getting is a pull."].map((t) => el("p", "", t)));
+    help.open = !this.log.length;
+    this.side.replaceChildren(help, row(null, "Now", ours ? `${many(ours, "file")} changed` : "Nothing new to save", "now"), ...this.log.map((v) => {
+      const m = this.marksOn(v.id), said = [ago(v.when), v.email === st.email ? "" : v.who, v.sent || !st.upstream ? "" : "not sent"].filter(Boolean).join(", ");
       return row(v.id, m || v.title || "No message", m && v.title ? `${v.title}. ${said}` : said, `${v.sent || !st.upstream ? "" : "mine"}${m ? " mile" : ""}`);
     }));
   }
@@ -161,7 +157,7 @@ export class Versions {
     return el("label", "v-with", el("span", "", "Compared with"), s);
   }
   private naming(v: Version) {
-    this.form("Name this version", "A named version is a milestone: easy to find and compare. Milestones are shared when you push.", [["Name", "text", ""]], "Save name", async ([name]) => { await this.x.git.mark(v.id, name); this.lit = v.id; return `Named “${name}”.`; }, "Submitted to journal");
+    this.form("Name this version", "A version with a name is a milestone. Others see it once you send your changes.", [["Name", "text", ""]], "Save name", async ([name]) => { await this.x.git.mark(v.id, name); this.lit = v.id; return `Named “${name}”.`; }, "Submitted to journal");
     this.lit = v.id;
   }
   private async draw() {
@@ -181,12 +177,15 @@ export class Versions {
     this.told.clear();
     const st = this.st!, ours = this.files.filter((f) => this.x.ours(f.path)), other = this.files.filter((f) => !this.x.ours(f.path)), top = el("div", "v-top");
     if (st.busy) top.append(el("p", "bad", "A merge or rebase begun in another program isn’t finished. Finish it there first."));
-    else if (!this.files.length) top.append(el("p", "v-calm", st.first ? "Nothing to commit yet." : "Everything is committed."));
+    else if (!this.files.length) top.append(el("p", "v-calm", st.first ? "Nothing to save yet." : "The paper hasn’t changed since the last version."));
     else {
       const tick = (f: Changed) => { const c = el("input"); c.type = "checkbox"; c.checked = this.on.has(f.path); c.onchange = () => { if (c.checked) this.on.add(f.path); else this.on.delete(f.path); this.propose(); }; return el("label", "v-file", c, el("span", "path", f.path), el("span", "quiet", SAID[f.how])); };
-      top.append(el("div", "v-say", this.said, button("act r-go", () => void this.commit(), "Commit")), ...ours.map(tick));
+      // Each file is named once, over its changes, and only when there is more than one to tell apart.
+      this.tick = ours.length > 1 ? tick : null;
+      top.append(el("div", "v-say", this.said, button("act r-go", () => void this.commit(), "Save version")));
       if (other.length) { const d = el("details", "v-other", el("summary", "", `${many(other.length, "other file")} changed in this folder`), ...other.map(tick)); d.open = !ours.length || other.some((f) => this.on.has(f.path)); top.append(d); }
     }
+    if (ours.length) top.append(el("p", "quiet v-tip", st.first ? "" : `${ours.length > 1 ? "Untick a file to leave it out of this version. " : ""}Click a change to see it in the paper.`));
     this.main.replaceChildren(top); this.ready();
     await this.passages(n, ours, (p) => (st.first ? Promise.resolve(null) : git.blob("HEAD", p)), (p) => { const t = this.x.texts.get(p); return t === undefined ? this.x.read(p) : Promise.resolve(t); }, top, true);
     for (const f of this.files) if (!this.told.has(f.path)) this.told.set(f.path, { path: f.path, how: f.how, from: "", to: "" });
@@ -212,6 +211,8 @@ export class Versions {
   private ready() { const b = this.main.querySelector<HTMLButtonElement>(".v-say .r-go"); if (b) b.disabled = !this.said.value.trim() || !this.files.some((f) => this.on.has(f.path)); }
   /** Every changed passage, file by file. */
   private async passages(n: number, files: Changed[], old: (p: string) => Promise<Uint8Array | null>, now: (p: string) => Promise<Uint8Array | string | null>, top: Node, live: boolean) {
+    const tick = live ? this.tick : null, idle: Changed[] = [];
+    this.trail = []; const shown = live || this.with === "now";
     const order = [...files].sort((a, b) => Number(/\.tex$/i.test(b.path)) - Number(/\.tex$/i.test(a.path)) || a.path.localeCompare(b.path)), quiet: Changed[] = [];
     for (const f of order) {
       if (!TEXT.test(f.path)) { quiet.push(f); continue; }
@@ -219,34 +220,39 @@ export class Versions {
       if (n !== this.turn) return;
       // A file that is there now may not have been in the older version, or the other way round.
       const from = words(a), to = typeof b === "string" ? b : words(b); if (live) this.told.set(f.path, { ...f, from, to });
-      const list = compare(from, to), fold = !from || !to;
-      if (!list.length) continue;
-      const count = list.length, body = el("div", "v-list", ...list.slice(0, 80).map((p) => this.passage(p, f.path, to, live))), head = [el("span", "path", f.path), el("span", "quiet", fold ? SAID[f.how] : many(count, "change"))];
+      const list = changesIn(f.path, from, to), fold = !from || !to;
+      if (!list.length) { idle.push(f); continue; }
+      const count = list.length, over = headed(), body = el("div", "v-list", ...list.slice(0, 80).map((p) => this.passage(p, f.path, to, shown, over))), says = fold ? SAID[f.how] : many(count, "change"), named = tick?.(f), head = [named ?? el("span", "path", f.path), el("span", "quiet", says)];
+      named?.querySelector(".quiet")?.remove();
       if (count > 80) body.append(el("p", "quiet", `And ${count - 80} more.`));
       // A whole new file says little as a change, so it stays folded.
+      if (live && !named && !fold) { this.main.append(el("section", "v-of alone", body)); continue; }
       const d = el("details", "v-of", el("summary", "", ...head), body); d.open = !fold; this.main.append(d);
     }
     if (n !== this.turn) return;
+    const back = this.resume === null ? null : this.main.querySelectorAll<HTMLElement>("button.v-p")[this.resume];
+    this.resume = null; if (back) { const d = back.closest("details"); if (d) d.open = true; back.scrollIntoView({ block: "center" }); back.focus({ preventScroll: true }); }
+    if (tick && quiet.length + idle.length) this.main.append(el("div", "v-of", ...[...quiet, ...idle].map(tick)));
     if (quiet.length && !live) this.main.append(el("div", "v-of", ...quiet.slice(0, 40).map((f) => el("p", "v-file", el("span", "path", f.path), el("span", "quiet", SAID[f.how])))));
     if (this.main.lastChild === top && !live) this.main.append(el("p", "quiet", files.length ? "Only spacing changed." : "Nothing in this folder changed."));
   }
-  private passage(p: Passage, path: string, text: string, live: boolean): HTMLElement {
-    const { code, nodes } = drawPassage(p, path, text, this.x.doc), box = el(live ? "button" : "div", `v-p${code ? " code" : ""}`);
-    box.append(...nodes);
-    if (box instanceof HTMLButtonElement) { box.type = "button"; box.title = "Show in the paper"; box.onclick = () => { this.close(); this.x.goTo(path, p.pieces.filter((k) => k.s >= 0).map((k) => k.t).join("").trim().slice(0, 60)); }; }
+  private passage(p: Passage, path: string, text: string, live: boolean, over: ReturnType<typeof headed>): HTMLElement {
+    const d = drawPassage(p, path, text, this.x.doc), box = el(live ? "button" : "div", `v-p${d.code ? " code" : ""}`);
+    box.append(...over(d));
+    if (box instanceof HTMLButtonElement) { box.type = "button"; box.title = "Show in the paper"; const now = p.pieces.filter((k) => k.s >= 0).map((k) => k.t).join(""), first = p.pieces.findIndex((k) => k.s !== 0), before = p.pieces.slice(0, Math.max(0, first)).map((k) => k.t).join("").length, i = this.trail.push({ path, line: text.slice(0, p.at).split("\n").length, near: now.trim().slice(0, 60), past: Math.max(0, before - (now.length - now.trimStart().length)) }) - 1; box.onclick = () => this.follow(i); }
     return box;
   }
   private async commit() {
     const st = this.st, message = this.said.value.trim();
     if (!st || this.busy || !message || !this.files.some((f) => this.on.has(f.path))) return;
     if (!st.name || !st.email) { this.who(); return; }
-    await this.doing("Committing…", async () => {
-      if (this.x.unsaved.length && !(await this.x.save())) throw new Error("Not committed, because the paper couldn’t be saved.");
+    await this.doing("Saving the version…", async () => {
+      if (this.x.unsaved.length && !(await this.x.save())) throw new Error("The version wasn’t saved, because the paper couldn’t be saved.");
       const now = (await this.x.git.status())!.files.map((f) => f.path).filter((p) => this.on.has(p));
-      if (!now.length) return "Nothing to commit.";
+      if (!now.length) return "Nothing has changed since the last version.";
       await this.x.git.commit(now, message);
       this.said.value = this.hint = ""; this.on.clear(); this.files = [];
-      return `Committed ${many(now.length, "file")}`;
+      return `Version saved, with ${many(now.length, "file")} changed.`;
     });
   }
   private form(title: string, more: string, fields: [string, string, string][], go: string, run: (v: string[]) => Promise<string>, ghost = "") {
@@ -255,21 +261,21 @@ export class Versions {
     f.onsubmit = (e) => { e.preventDefault(); void this.doing("Working…", () => run(ins.map((i) => i.value.trim()))); };
     this.lit = null; ++this.turn; this.main.replaceChildren(f); ins.find((i) => !i.value)?.focus();
   }
-  private who() { this.form("Your name and email", "Git records these with every commit, and anyone you share the paper with can see them. They are saved for this paper only.", [["Name", "text", this.st?.name ?? ""], ["Email", "email", this.st?.email ?? ""]], "Continue", async ([n, m]) => { await this.x.git.identity(n, m); return "Saved. Press Commit again."; }); }
-  private share() { this.form("Connect to GitHub", "Create an empty repository on GitHub and paste its address here. Make it private if the paper isn’t public yet.", [["Address", "text", ""]], "Connect", async ([u]) => { await this.x.git.setRemote(u); return "Connected. Push to upload the paper."; }); }
+  private who() { this.form("Your name and email", "These are kept with every version, and anyone you share the paper with can see them. They are saved for this paper only.", [["Name", "text", this.st?.name ?? ""], ["Email", "email", this.st?.email ?? ""]], "Continue", async ([n, m]) => { await this.x.git.identity(n, m); return "Saved. Press Save version again."; }); }
+  private share() { this.form("Connect to GitHub", "Create an empty repository on GitHub and paste its address here. Make it private if the paper isn’t public yet.", [["Address", "text", ""]], "Connect", async ([u]) => { await this.x.git.setRemote(u); return "Connected. Send changes to upload the paper."; }); }
   private async pull() {
     let met: Clash | null = null;
-    await this.doing("Pulling…", async () => {
+    await this.doing("Getting changes…", async () => {
       this.x.shared();
-      if (this.x.unsaved.length && !(await this.x.save())) throw new Error("Not pulled, because the paper couldn’t be saved.");
+      if (this.x.unsaved.length && !(await this.x.save())) throw new Error("Nothing was brought in, because the paper couldn’t be saved.");
       await this.x.git.fetch();
       const n = (await this.x.git.status())!.behind;
-      if (!n) return "Nothing new to pull.";
+      if (!n) return "There is nothing new from others.";
       met = await this.x.git.merge();
-      if (met?.outside.length) { const l = met.outside; met = null; throw new Error(`You and someone else changed the same lines in ${l.join(", ")}, outside this paper’s folder. Nothing was pulled. Merge the two in a git program first.`); }
+      if (met?.outside.length) { const l = met.outside; met = null; throw new Error(`You and someone else changed the same lines in ${l.join(", ")}, outside this paper’s folder. Nothing was brought in. Merge the two in a git program first.`); }
       if (met) { this.settling = await this.weigh(met); return ""; }
       await this.x.reload();
-      return `Pulled ${many(n, "commit")}.`;
+      return `Brought in ${many(n, "version")} from others.`;
     });
   }
   /** Reads both versions of every file that clashed. */
@@ -285,7 +291,7 @@ export class Versions {
   /** Both versions of each passage, side by side, until every one is decided. Nothing has been brought in yet. */
   private settle(s: Settling) {
     const who = s.clash.who || "Someone else", first = who.split(" ")[0], all = s.files.flatMap((f) => f.picks), of = el("p", "quiet"), go = button("act r-go", () => void this.joined(s), "Merge"), list = el("div", "j-list");
-    const count = () => { const k = all.filter((p) => p.how && !(p.how === "own" && p.held)).length; of.textContent = all.length ? `${k} of ${all.length} decided` : "Nothing to decide"; go.disabled = k < all.length; };
+    const count = () => { const k = all.filter((p) => p.how && !(p.how === "own" && p.held)).length; of.textContent = all.length > 1 ? `${k} of ${all.length} decided` : ""; go.disabled = k < all.length; };
     let id = 0;
     const one = (p: Pick, path: string, near: string | undefined, sides: { how: Pick["how"]; name: string; show: Node[]; wide?: boolean }[], own: boolean) => {
       const code = !/\.tex$/i.test(path), name = `clash-${id++}`, write = el("div", "j-own"), box = el("fieldset", "j-one", el("legend", "", near ? richText(near, this.x.doc) : path)), row = el("div", "j-sides");
@@ -318,7 +324,7 @@ export class Versions {
       }
     }
     count();
-    this.box.replaceChildren(el("div", "map-in j-in", el("header", "", el("div", "", el("h2", "", all.length ? `You and ${first} changed the same words` : "Your changes don’t conflict"), el("p", "", `Choose what the paper should say. ${who} saved their version ${since(s.clash.when)}. Nothing changes until you merge.`)), el("div", "map-do", button("act", () => { this.settling = null; this.tell("Nothing was pulled. Pull again when you’re ready."); this.frame(); }, "Not now"), button("act", () => this.close(), "Close"))), this.news, list, el("div", "j-end", of, go)));
+    this.box.replaceChildren(el("div", "map-in j-in", el("header", "", el("div", "", el("h2", "", all.length ? `You and ${first} changed the same words` : "Your changes don’t conflict"), el("p", "", `Choose what the paper should say. ${who} saved their version ${since(s.clash.when)}. Nothing changes until you merge.`)), el("div", "map-do", button("act", () => this.close(), "Close"))), this.news, list, el("div", "j-end", of, button("act", () => { this.settling = null; this.tell("Nothing was brought in. Get changes again when you’re ready."); this.frame(); }, "Not now"), go)));
     this.box.scrollTop = 0; this.box.querySelector<HTMLElement>(".j-list input")?.focus({ preventScroll: true });
   }
   private async joined(s: Settling) {
@@ -332,7 +338,7 @@ export class Versions {
       try { await s.git.join(s.clash, choices); } catch (e) { if (/moved on|have changed|after all/.test(String(e))) this.settling = null; throw e; }
       this.settling = null;
       await this.x.reload();
-      return "Merged. Push to share it.";
+      return "Merged. Send changes to share it.";
     });
   }
   /** How one passage came to say what it says, and any earlier wording back if you want it. */
@@ -351,8 +357,8 @@ export class Versions {
       for await (const s of trace(p.text, p.path, { log: (q) => x.git.past(q), version: (id) => x.git.version(id), text: (rev, q) => text(x.git.blob(rev, q)) })) {
         if (n !== this.turn || !this.box.open) return;
         const v = s.v, body = el("div", "s-body"), list2 = s.was === null ? [] : compare(s.was, s.now), named = v && this.marksOn(v.id);
-        for (const q of list2.length ? list2 : [{ pieces: [{ t: s.now, s: 0 as const }], at: 0 }]) { const { code, nodes } = drawPassage(q, p.path, "", x.doc); body.append(el("div", `v-p${code ? " code" : ""}`, ...nodes)); }
-        list.append(el("li", "", el("div", "s-head", el("h3", "", v ? named || v.title || "No message" : "Not committed yet"), el("p", "quiet", [v && ago(v.when), v && v.email !== st.email ? v.who : "", s.was === null ? "first written" : ""].filter(Boolean).join(", ")), ...(k++ && s.now.trim() !== p.text.trim() ? [button("act", () => { this.close(); p.use(s.now); }, "Restore this wording")] : [])), body));
+        for (const q of list2.length ? list2 : [{ pieces: [{ t: s.now, s: 0 as const }], at: 0 }]) { const { code, nodes } = drawPassage(q, p.path, "", x.doc, s.was === null); body.append(el("div", `v-p${code ? " code" : ""}`, ...nodes)); }
+        list.append(el("li", "", el("div", "s-head", el("h3", "", v ? named || v.title || "No message" : "Not in a saved version yet"), el("p", "quiet", [v && ago(v.when), v && v.email !== st.email ? v.who : "", s.was === null ? "first written" : ""].filter(Boolean).join(", ")), ...(k++ && s.now.trim() !== p.text.trim() ? [button("act", () => { this.close(); p.use(s.now); }, "Restore this wording")] : [])), body));
       }
       if (n === this.turn) more.textContent = k === 1 ? "It hasn’t changed since it was written." : "";
     } catch (e) {
@@ -361,5 +367,5 @@ export class Versions {
       if (needsTrust(e)) more.after(el("p", "", button("act r-go", () => void x.git.trust().then((yes) => { if (yes) { this.box.close(); void this.story(get, p); } }), "Trust this folder…")));
     }
   }
-  private async push() { const n = this.st!.ahead; await this.doing("Pushing…", async () => { this.x.shared(); await this.x.git.push(); return n ? `Pushed ${many(n, "commit")}.` : "Pushed."; }); }
+  private async push() { const n = this.st!.ahead; await this.doing("Sending…", async () => { this.x.shared(); await this.x.git.push(); return n ? `Sent ${many(n, "version")}.` : "Sent."; }); }
 }

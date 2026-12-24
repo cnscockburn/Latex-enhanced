@@ -25,9 +25,21 @@ let heard: (t: string) => void = () => {};
 if (inApp) void listen<string>("press", (e) => heard(e.payload));
 const latex = (dir: string): Press => ({
   make: (root, engine, get) => ask<Made>("tex_make", { dir, root, engine, get }), trust: () => ask<boolean>("trust", { dir }), stop: () => void ask("tex_stop").catch(() => {}),
+  async draw(root, engine, source, get) {
+    const b = new Uint8Array(await ask<ArrayBuffer>("tex_draw", { dir, root, engine, get, source })), n = new DataView(b.buffer, b.byteOffset).getUint32(0, true);
+    return { log: new TextDecoder().decode(b.subarray(4, 4 + n)), pdf: b.length > 4 + n ? b.slice(4 + n) : null };
+  },
   read: async (root, what) => bytes(await ask<ArrayBuffer>("tex_read", { dir, root, what })), save: (root, name) => ask<string | null>("tex_save", { dir, root, name }), on: (f) => { heard = f; },
 });
 export const saveZip = (name: string, b: Uint8Array<ArrayBuffer>) => invoke<string | null>("save_zip", b, { headers: { "x-name": encodeURIComponent(name) } }).catch((e) => { throw new Error(String(e)); });
+export const saveWord = (name: string, b: Uint8Array<ArrayBuffer>) => invoke<string | null>("save_word", b, { headers: { "x-name": encodeURIComponent(name) } }).catch((e) => { throw new Error(String(e)); });
+export interface SavedMd { path: string; clash: string[] }
+/** Asks where, then saves the first file there and the others beside it. If any are there already with something else in them, it saves nothing and names them. */
+export const saveMarkdown = async (files: [string, Uint8Array<ArrayBuffer>][]) => invoke<SavedMd | null>("save_markdown", new Uint8Array(await new Blob(files.map(([, b]) => b)).arrayBuffer()), { headers: { "x-files": encodeURIComponent(JSON.stringify(files.map(([n, b]) => [n, b.length]))) } }).catch((e) => { throw new Error(String(e)); });
+export const replaceBeside = () => ask<string>("replace_beside");
+/** A copy of what a Word file said when it was sent. */
+export const keepSent = (id: string, t: string) => invoke<void>("sent_put", new TextEncoder().encode(t), { headers: { "x-id": id } }).catch((e) => { throw new Error(String(e)); });
+export const getSent = async (id: string) => { const b = new Uint8Array(await ask<ArrayBuffer>("sent_get", { id })); return b.length ? new TextDecoder().decode(b) : null; };
 /** Copies of work that isn't saved yet, in the app's own folder. */
 export const appShelf = (dir: string, root: string): Shelf => ({
   get: async () => { const b = new Uint8Array(await ask<ArrayBuffer>("spare_get", { dir, root })); return b.length ? new TextDecoder().decode(b) : null; },
@@ -51,7 +63,7 @@ export function onDisk(dir: string): Place {
       if (!b || b.length !== was.b.length || b.some((x, i) => x !== was.b[i])) return true;
       seen.set(path, { t, b }); return false;
     },
-    tex: async () => (await list("tex")).filter((p) => !p.includes("/")), sources: () => list("tex"), pictures: () => list("pdf", "png", "jpg", "jpeg"),
+    tex: async () => (await list("tex")).filter((p) => !p.includes("/")), sources: () => list("tex"), pictures: () => list("pdf", "png", "jpg", "jpeg"), bibs: () => list("bib"),
     async add(path, b) { const ok = await send<boolean>("add", dir, path, b); if (ok) seen.set(path, { t: await stamp(path), b }); return ok; },
     remove: (path) => ask("remove", { dir, path }),
   };
@@ -59,7 +71,9 @@ export function onDisk(dir: string): Place {
 type Chosen = { dir: string; root: string } | null;
 const at = (c: Chosen) => c && { root: c.root, place: onDisk(c.dir) };
 export const chooseFolder = async () => { const d = await ask<string | null>("choose_folder"); return d ? onDisk(d) : null; };
-export const makeFolder = async (name: string) => { const d = await ask<string | null>("new_folder", { name }); return d ? onDisk(d) : null; };
+/** The folder new papers go in, if one has been chosen, and the dialog that chooses it. */
+export const paperHome = () => ask<string | null>("new_home"), choosePaperHome = () => ask<string | null>("choose_home");
+export const makeFolder = async (name: string) => onDisk(await ask<string>("new_folder", { name }));
 export const chooseFile = async () => at(await ask<Chosen>("choose_file"));
 export const saveAs = async (b: Uint8Array, name: string, title: string) => at(await ask<Chosen>("save_as", { name, title, text: [...b] }));
 export const asked = async () => at(await ask<Chosen>("asked"));

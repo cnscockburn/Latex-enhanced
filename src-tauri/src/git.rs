@@ -124,7 +124,7 @@ pub fn git_blob(app: AppHandle, dir: String, rev: String, path: String) -> Res<R
 }
 
 fn commit(d: &Path, paths: &[String], message: &str) -> Res<()> {
-    if paths.is_empty() || message.trim().is_empty() { return Err("Nothing to commit".into()); }
+    if paths.is_empty() || message.trim().is_empty() { return Err("Nothing has changed since the last version".into()); }
     for p in paths { relative(p)?; }
     let list: Vec<&str> = paths.iter().map(String::as_str).collect();
     // New files have to be known to git before it can commit them by name. Anything else already staged is left as it is.
@@ -206,7 +206,7 @@ pub fn git_mark(app: AppHandle, dir: String, rev: String, name: String) -> Res<(
 /// Takes a name away, never the version it was on. Not once others have it.
 fn unmark(d: &Path, key: &str) -> Res<()> {
     let m = milestones(d)?.into_iter().find(|m| m.key == key).ok_or("There’s no milestone with that name")?;
-    if m.sent { return Err("This milestone has been pushed, so others may be using it".into()); }
+    if m.sent { return Err("This milestone has been sent, so others may be using it".into()); }
     must(d, &["update-ref", "-d", &format!("{SENT}{}", m.key)], None).map(|_| ())
 }
 #[tauri::command(async)]
@@ -259,15 +259,15 @@ pub fn git_merge(app: AppHandle, dir: String) -> Res<Option<Clash>> { merge(&saf
 /// Finishes a clash with what the person chose for every file. If anything has moved on since, or anything fails, all is put back.
 fn join(d: &Path, ours: &str, theirs: &str, choices: &[Choice]) -> Res<()> {
     for c in choices { relative(&c.path)?; }
-    if must(d, &["rev-parse", "HEAD"], None)?.text() != ours || must(d, &["rev-parse", "@{u}"], None)?.text() != theirs { return Err("The paper has changed since you pulled. Pull again to see the latest.".into()); }
-    if begin(d, hash(theirs)?, false)? { must(d, &["merge", "--abort"], None)?; return Err("There is nothing left to decide. Pull again.".into()); }
+    if must(d, &["rev-parse", "HEAD"], None)?.text() != ours || must(d, &["rev-parse", "@{u}"], None)?.text() != theirs { return Err("The paper and its versions have changed since then. Get changes again to see the latest.".into()); }
+    if begin(d, hash(theirs)?, false)? { must(d, &["merge", "--abort"], None)?; return Err("There is nothing to decide after all. Get changes again.".into()); }
     let done = settle(d, theirs, choices);
     if done.is_err() { must(d, &["merge", "--abort"], None)?; }
     done
 }
 fn settle(d: &Path, theirs: &str, choices: &[Choice]) -> Res<()> {
     let (files, outside) = clashed(d)?;
-    if !outside.is_empty() || files.iter().any(|f| !choices.iter().any(|c| c.path == f.path)) || choices.iter().any(|c| !files.iter().any(|f| f.path == c.path)) { return Err("The files that clash have changed. Pull again.".into()); }
+    if !outside.is_empty() || files.iter().any(|f| !choices.iter().any(|c| c.path == f.path)) || choices.iter().any(|c| !files.iter().any(|f| f.path == c.path)) { return Err("The files that clash have changed. Get changes again.".into()); }
     for c in choices {
         let p = c.path.as_str();
         let entry = must(d, &["ls-tree", "-z", if c.theirs { theirs } else { "HEAD" }, "--", p], None)?.text();
@@ -289,7 +289,7 @@ pub fn git_join(app: AppHandle, dir: String, ours: String, theirs: String, choic
 
 fn push(d: &Path) -> Res<()> {
     let s = status(d)?.ok_or("There’s no repository here")?;
-    let (Some(branch), Some(remote)) = (s.branch, s.remote) else { return Err("This isn’t on a branch that can be pushed".into()) };
+    let (Some(branch), Some(remote)) = (s.branch, s.remote) else { return Err("This paper isn’t on a branch that can be sent".into()) };
     if s.upstream.is_some() { must(d, &["push", "--quiet"], None)? } else { must(d, &["push", "--quiet", "-u", &remote, &branch], None)? };
     // Milestones on versions that have now been sent go too. Nothing already there is ever replaced.
     let there = must(d, &["for-each-ref", "--merged=@{u}", "--format=%(refname)", SENT], None)?.text();

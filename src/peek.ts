@@ -36,13 +36,16 @@ export function peek(view: EditorView) {
   const later = () => { clearTimeout(timer); timer = window.setTimeout(hide, LINGER); };
   const show = (n: HTMLElement) => {
     if (!n.isConnected) return;
+    if (n.dataset.say) { put(n, n.dataset.say.split("\n").map((t) => el("div", "", t))); return; }
     const d = view.state.field(model).doc, pos = view.posAtDOM(n), o = d.objs.find((x) => x.dFrom <= pos && pos <= x.dTo && n.classList.contains(`o-${x.kind}`));
     if (!o || view.state.field(model).session?.from === o.from) return;
     // Nothing to show if the thing itself is already in view.
     const aim = o.kind === "ref" && o.keys?.length === 1 ? view.state.doc.toString().indexOf(`\\label{${o.keys[0]}}`) : -1, there = aim < 0 ? undefined : d.objs.find((x) => x.block && x.from <= aim && aim < x.to);
     if (there) { const b = view.lineBlockAt(there.from), top = b.top + view.documentTop; if (top > 60 && top + b.height < innerHeight) return; }
     const kids = faces(o, view.state.doc.toString(), d);
-    if (!kids.length) return;
+    if (kids.length) put(n, kids);
+  };
+  const put = (n: HTMLElement, kids: HTMLElement[]) => {
     box.replaceChildren(...kids);
     // A picture of a control isn't one.
     box.querySelectorAll("[role=button]").forEach((x) => x.removeAttribute("role"));
@@ -52,7 +55,7 @@ export function peek(view: EditorView) {
     box.style.top = up ? "auto" : `${r.bottom + 8}px`; box.style.bottom = up ? `${innerHeight - r.top + 8}px` : "auto";
   };
   view.dom.addEventListener("pointerover", (e) => {
-    const n = e.pointerType === "touch" || e.buttons ? null : (e.target as Element).closest<HTMLElement>(".o-cite, .o-ref, .o-note");
+    const n = e.pointerType === "touch" || e.buttons ? null : (e.target as Element).closest<HTMLElement>(".o-cite, .o-ref, .o-note, .mflag");
     if (n === over && n) { clearTimeout(timer); if (box.hidden) timer = window.setTimeout(() => show(n), WAIT); return; }
     if (!n) { if (over) later(); return; }
     clearTimeout(timer); over = n;

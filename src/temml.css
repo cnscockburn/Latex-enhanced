@@ -28,6 +28,11 @@ math * {
 }
 
 math {
+  font-family: "Libertinus Math", "STIX Two Math", math;
+}
+
+/* Libertinus has one script alphabet, so both kinds come from STIX, which has two. */
+*.mathcal, *.mathscr {
   font-family: "STIX Two Math", math;
 }
 
@@ -36,7 +41,7 @@ math {
 }
 
 mo.tml-prime {
-  font-feature-settings: 'ss04';
+  font-feature-settings: 'ssty';
 }
 
 /* Cramped superscripts in WebKit */
@@ -105,7 +110,7 @@ mover > :first-child {
   }
   /* prime vertical alignment */
   mo.tml-prime {
-    font-feature-settings: 'ss04';
+    font-feature-settings: 'ssty';
   }
   /* Italic correction on superscripts */
   .tml-sml-pad {

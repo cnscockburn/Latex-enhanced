@@ -92,7 +92,7 @@ export interface PieceOptions {
   span(src: string): Span | null;
   /** Space at the ends is not part of it, so it stays here while you type and out of the paper. */
   trim?: boolean;
-  label: string; words?: boolean; ghost?: string; keys?: KeyBinding[]; cls?: string;
+  label: string; words?: boolean; /** Names and titles in any language, so spelling isn’t checked. */ names?: boolean; ghost?: string; keys?: KeyBinding[]; cls?: string;
   /** Given pasted text first. True if it dealt with it. */
   paste?(t: string, html: string): boolean;
   change?(v: EditorView, typed: boolean): void;
@@ -105,7 +105,7 @@ export class Piece {
     const src = host.src(), at = o.span(src);
     this.view = new EditorView({
       state: EditorState.create({ doc: at ? src.slice(at.from, at.to) : "", extensions: [
-        o.words ? [prose(() => host.doc()), spellPiece(() => host.doc())] : tokens, EditorView.lineWrapping, EditorState.tabSize.of(2), o.ghost ? placeholder(o.ghost) : [],
+        o.words ? [prose(() => host.doc()), o.names ? [] : spellPiece(() => host.doc())] : tokens, EditorView.lineWrapping, EditorState.tabSize.of(2), o.ghost ? placeholder(o.ghost) : [],
         EditorView.contentAttributes.of({ "aria-label": o.label, spellcheck: "false" }), EditorView.editorAttributes.of({ class: `piece ${o.words ? "words" : "tex-src"} ${o.cls ?? ""}` }),
         EditorView.domEventHandlers({
           beforeinput(e, v) { if (e.inputType !== "insertText" || !e.data || e.isComposing || v.composing) return false; e.preventDefault(); for (const c of e.data) type(v, c, !!o.words); return true; },

@@ -2,6 +2,7 @@
  * Spelling: quiet underlines under the words you see, never under commands, citations or maths.
  * Right-click a word, or press F7 to go to the next one.
  */
+import { modeOf } from "./mode";
 import { StateEffect, StateField, type Extension } from "@codemirror/state";
 import { Decoration, EditorView, ViewPlugin, type DecorationSet, type ViewUpdate } from "@codemirror/view";
 import { exact, model, quietly } from "./editor";
@@ -96,6 +97,8 @@ export function speak(want: Speech, doc?: Doc, s = "") {
   void tell<typeof lang>({ weigh: [...words] }).then((x) => use(x ?? (/^en-(us|ca)\b/i.test(navigator.language) ? "american" : "british")));
 }
 export const speaking = () => lang;
+/** What a word just typed must have been meant to be, or null if it is right, or could be several things. */
+export const meant = async (word: string): Promise<string | null> => (!lang || fine(word) || titles.has(plain(word).toLowerCase()) ? null : tell<string | null>({ fix: word }));
 
 /** Checks an editor's words. `read` gives its words; pieces of a form pass their own. */
 function checking(read: (v: EditorView) => Stretch[], paper: boolean): Extension {
@@ -181,6 +184,7 @@ function drawnWord(e: MouseEvent): { word: string; range: Range } | null {
 }
 /** Opens the menu for the word under the pointer. False if there is nothing wrong with it. */
 export function openAt(view: EditorView, e: MouseEvent): boolean {
+  if (modeOf(view.state) !== "edit") return false;
   const list = view.state.field(field, false)?.list ?? [], drawn = (e.target as Element).closest?.("[contenteditable=false]");
   if (drawn && view.dom.contains(drawn)) {
     const w = drawnWord(e), d = view.state.field(model, false)?.doc;

@@ -34,7 +34,7 @@ it("knows where each passage is, and copes with a whole rewrite", () => {
 it("speaks plainly", () => {
   const now = new Date(2026, 5, 10, 12).getTime() / 1000;
   expect([10, 600, 7200, 90000, 86400 * 30].map((s) => ago(now - s, now))).toEqual(["Just now", "10 minutes ago", "Today at 10:00", "Yesterday at 11:00", "11 May"]);
-  expect(plainly(new Error("! [rejected] main -> main (fetch first)"))).toMatch(/Pull first/);
+  expect(plainly(new Error("! [rejected] main -> main (fetch first)"))).toMatch(/Get changes first/);
   expect(plainly("fatal: something odd\nmore")).toBe("something odd");
   expect(needsTrust(new Error("NEEDS_TRUST"))).toBe(true);
   expect(plainly(new Error("NEEDS_TRUST"))).toMatch(/run programs/);

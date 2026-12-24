@@ -8,7 +8,7 @@ let folder: Folder | null = null, base = "", paths: string[] = [];
 const pics = new Map<string, Pic | null>(), waiting = new Map<string, Promise<Pic | null>>();
 
 export function setFolder(f: Folder | null, root: string) {
-  for (const p of pics.values()) void p?.url.then((u) => URL.revokeObjectURL(u)).catch(() => {});
+  for (const p of pics.values()) void p?.url.then(gone).catch(() => {});
   pics.clear(); waiting.clear();
   folder = f; base = root.includes("/") ? root.slice(0, root.lastIndexOf("/")) : "";
 }
@@ -19,6 +19,22 @@ function size(b: Uint8Array, ext: string): [number, number] | null {
   if (ext === "jpg") for (let i = 2; i + 9 < b.length && b[i] === 0xff; i += 2 + v.getUint16(i + 2)) if (b[i + 1] >= 0xc0 && b[i + 1] <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(b[i + 1])) return [v.getUint16(i + 7), v.getUint16(i + 5)];
   if (ext === "pdf") { const m = /\/MediaBox\s*\[\s*([-\d.]+)\s+([-\d.]+)\s+([-\d.]+)\s+([-\d.]+)/.exec(new TextDecoder("latin1").decode(b)); if (m) return [Number(m[3]) - Number(m[1]), Number(m[4]) - Number(m[2])]; }
   return null;
+}
+/** Every page of a small PDF, as pictures. Sizes are in points. */
+export async function drawPages(b: Uint8Array): Promise<{ url: string; bytes: Uint8Array<ArrayBuffer>; ext: "png"; w: number; h: number }[]> {
+  const pdf = await import("pdfjs-dist");
+  pdf.GlobalWorkerOptions.workerSrc = workerUrl;
+  const task = pdf.getDocument({ data: b.slice() }), doc = await task.promise, out: Awaited<ReturnType<typeof drawPages>> = [];
+  for (let k = 1; k <= doc.numPages; k++) {
+    const page = await doc.getPage(k), one = page.getViewport({ scale: 1 }), viewport = page.getViewport({ scale: Math.min(4, 2400 / Math.max(one.width, one.height)) }), canvas = el("canvas");
+    canvas.width = Math.ceil(viewport.width); canvas.height = Math.ceil(viewport.height);
+    await page.render({ canvas, viewport }).promise;
+    const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r));
+    if (!blob) throw new Error("could not draw");
+    out.push({ url: own(blob), bytes: new Uint8Array(await blob.arrayBuffer()), ext: "png", w: one.width, h: one.height });
+  }
+  await task.destroy();
+  return out;
 }
 async function drawPdf(b: Uint8Array): Promise<string> {
   const pdf = await import("pdfjs-dist");
@@ -31,7 +47,7 @@ async function drawPdf(b: Uint8Array): Promise<string> {
   const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r));
   await task.destroy();
   if (!blob) throw new Error("could not draw");
-  return URL.createObjectURL(blob);
+  return own(blob);
 }
 async function find(name: string): Promise<Pic | null> {
   const has = /\.(pdf|png|jpe?g|svg)$/i.test(name);
@@ -42,7 +58,7 @@ async function find(name: string): Promise<Pic | null> {
     let url: Promise<string> | null = null;
     const type = { png: "image/png", jpg: "image/jpeg", svg: "image/svg+xml" }[ext];
     const stamp = (await folder?.stamp?.(path)) ?? null;
-    return { w, h, path, stamp, get url() { return (url ??= type ? Promise.resolve(URL.createObjectURL(new Blob([b as Uint8Array<ArrayBuffer>], { type }))) : drawPdf(b)); } };
+    return { w, h, path, stamp, get url() { return (url ??= type ? Promise.resolve(own(new Blob([b as Uint8Array<ArrayBuffer>], { type }))) : drawPdf(b)); } };
   }
   return null;
 }
@@ -71,6 +87,32 @@ export function picture(name: string, share: number | null): HTMLElement {
   return box;
 }
 
+/** A picture as other programs can show it: a JPEG or PNG as it is, and a PDF drawn as a PNG. */
+export interface Shot { bytes: Uint8Array<ArrayBuffer>; ext: "png" | "jpg"; w: number; h: number }
+export async function shotOf(name: string): Promise<Shot | null> {
+  const p = folder && (await load(name)); if (!p) return null;
+  const bytes = new Uint8Array(await (await fetchBlob(await p.url)).arrayBuffer()), ext = bytes[0] === 0x89 ? "png" : bytes[0] === 0xff ? "jpg" : null;
+  if (!ext) return null;
+  const [w, h] = size(bytes, ext) ?? [p.w, p.h];
+  return { bytes, ext, w, h };
+}
+/** The app's security policy doesn't let the page fetch its own blobs, so they are kept as they are made. */
+const blobs = new Map<string, Blob>(), own = (b: Blob) => { const u = URL.createObjectURL(b); blobs.set(u, b); return u; }, gone = (u: string) => { URL.revokeObjectURL(u); blobs.delete(u); };
+const fetchBlob = async (u: string) => { const b = blobs.get(u); if (!b) throw new Error("That picture has changed. Try again."); return b; };
+/** A graph drawn by the app, as a picture on white. */
+export async function shotOfGraph(g: SVGElement): Promise<Shot> {
+  const [, , vw, vh] = g.getAttribute("viewBox")!.split(" ").map(Number), css = `text{font:14px Calibri,Carlito,Arial,sans-serif;fill:#404045}.c-grid{stroke:#dcdcdf}.c-axis{stroke:#55555a}.c-line{fill:none;stroke-width:2.6;stroke-linejoin:round;stroke:#55555a}.c-line.dash{stroke-dasharray:6 5}.c-line.c0{stroke:#cc2a08}.c-name.c0{fill:#a82306}.c-line.c2{stroke:#18181a;stroke-width:1.5}.c-line.c3{stroke-dasharray:2 4}.c-mark{fill:#55555a}.c-mark.c0{fill:#cc2a08}.c-mark.c2{fill:#18181a}`;
+  const c = g.cloneNode(true) as SVGElement, st = document.createElementNS("http://www.w3.org/2000/svg", "style"), k = 3; st.textContent = css; c.prepend(st); c.setAttribute("width", String(vw * k)); c.setAttribute("height", String(vh * k));
+  const u = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(c)], { type: "image/svg+xml" })), i = new Image();
+  try {
+    i.src = u; await i.decode();
+    const v = el("canvas"); v.width = Math.round(vw * k); v.height = Math.round(vh * k);
+    const x = v.getContext("2d")!; x.fillStyle = "#fff"; x.fillRect(0, 0, v.width, v.height); x.drawImage(i, 0, 0, v.width, v.height);
+    const b = await new Promise<Blob | null>((r) => v.toBlob(r)); if (!b) throw new Error("The graph couldn’t be drawn.");
+    return { bytes: new Uint8Array(await b.arrayBuffer()), ext: "png", w: v.width, h: v.height };
+  } finally { URL.revokeObjectURL(u); }
+}
+
 /** Names the paper asks for that have no file. */
 export const lost = (names: string[]) => (folder ? names.filter((n) => pics.get(n) === null) : []);
 const again = (name: string) => { for (const n of document.querySelectorAll<HTMLElement>(`[data-figure="${CSS.escape(name)}"]`)) n.replaceWith(picture(name, n.dataset.share ? Number(n.dataset.share) : null)); };
@@ -92,7 +134,7 @@ export async function refreshPictures(): Promise<string[]> {
       if (!f || folder !== at || pics.get(name) !== p) continue;
       try { await f.url; } catch { continue; }
       pics.set(name, f); waiting.set(name, Promise.resolve(f)); again(name); out.push(name);
-      void p.url.then((u) => setTimeout(() => URL.revokeObjectURL(u), 4000)).catch(() => {});
+      void p.url.then((u) => setTimeout(() => gone(u), 4000)).catch(() => {});
     }
   } finally { looking = false; }
   return out;
