@@ -6,7 +6,7 @@
 import { reference } from "./bib";
 import { captionSpan } from "./elements";
 import { readTable, type Table } from "./grid";
-import { closeBrace, expand, parse, type Doc, type Obj, type Span, type Wrap } from "./parse";
+import { closeBrace, expand, parse, unfold, type Doc, type Obj, type Span, type Wrap } from "./parse";
 import { sketchOf } from "./diagrams";
 import { readPlot } from "./plot";
 import { byline, citeText, refText } from "./print";
@@ -66,7 +66,7 @@ function walk(p: Doc, src: string, off: number, d: Doc, from: number, to: number
       if (body === null) put({ k: "code", t: s }, o.from, o.to);
       else if (/\\ensuremath/.test(body) || /^\s*\\(mathrm|mathbf|mathcal|mathbb|mathit|operatorname)\b/.test(body)) put({ k: "math", src: body }, o.from, o.to);
       // What it stands for, but as one piece: its letters aren't written here.
-      else for (const b of read(body, 0, d)) bits.push({ ...b, f: { ...f, ...b.f }, from: off + o.from, to: off + o.to });
+      else for (const b of unfold(() => read(body, 0, d), (): Bit[] => [{ k: "code", t: s, f: {}, from: 0, to: 0 } as Bit])) bits.push({ ...b, f: { ...f, ...b.f }, from: off + o.from, to: off + o.to });
     }
   };
   const block = (o: Obj) => {

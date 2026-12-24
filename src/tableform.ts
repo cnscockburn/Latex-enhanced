@@ -148,7 +148,7 @@ export class TableForm implements Form {
     const tool = (name: string, f: () => void, face?: Node, off = false) => { const x = el("button", "", face ?? name); x.type = "button"; x.disabled = off; if (face) { x.title = name; x.setAttribute("aria-label", name); } x.onmousedown = (e) => e.preventDefault(); x.onclick = f; return x; };
     const lined = (["l", "c", "r"] as const).map((v) => { const x = tool(`Align ${{ l: "left", c: "centre", r: "right" }[v]}`, () => this.change((s) => { for (let c = a.c; c <= b.c; c++) s = align(s, c, v); return s; }, undefined, true), icon(ICON[v]), cols.some((c) => !/^[lcr]$/.test(c.al))); x.setAttribute("aria-pressed", String(cols.every((c) => c.al === v))); return x; });
     const n = (b.r - a.r + 1) * (b.c - a.c + 1), label = kind === "row" ? `Row ${a.r + 1}` : kind === "col" ? `Column ${a.c + 1}` : kind === "cells" && n > 1 ? `${n} cells` : `Column ${a.c + 1}`;
-    this.tools.replaceChildren(el("span", "about", label), ...(kind === "row" ? [] : [el("span", "set", ...lined)]),
+    this.tools.replaceChildren(el("span", "about", label), ...(kind === "row" ? [] : [el("span", "seg", ...lined)]),
       ...(kind === "row" ? [tool("Insert above", () => this.change((s) => rowAbove(s, a.r), { r: a.r, c: 0 })), tool("Insert below", () => this.change((s) => addRow(s, a.r), { r: a.r + 1, c: 0 })), tool("Delete", () => this.remove(), undefined, g.rows.length < 2)]
         : kind === "col" ? [tool("Insert left", () => this.change((s) => colLeft(s, a.c), { r: 0, c: a.c })), tool("Insert right", () => this.change((s) => addCol(s, a.c), { r: 0, c: a.c + 1 })), tool("Delete", () => this.remove(), undefined, g.cols.length < 2)]
         : kind === "cells" ? [tool("Clear", () => this.empty())] : []));

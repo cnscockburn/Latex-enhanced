@@ -29,6 +29,8 @@ function plain(msg: string, seen: string): Omit<Problem, "raw" | "path" | "line"
   if (/^There's no line here to end/.test(m)) return { kind: "stop", say: "There’s a \\\\ here with no line before it." };
   if (/^Something's wrong--perhaps a missing \\item/.test(m)) return { kind: "stop", say: "A list here has something before its first \\item, or has no items." };
   if (/^Unknown graphics extension|^Cannot determine size of graphic/.test(m)) return { kind: "stop", say: "LaTeX can’t read this picture. Use a PDF, PNG or JPEG." };
+  if (/^TeX capacity exceeded/.test(m)) return { kind: "stop", say: "Something here never ends. A command may use itself, or a file may include itself." };
+  if (/^Can be used only in preamble/.test(m)) return { kind: "stop", say: "This only works in the document setup. A file included in a paper can’t have a \\documentclass or setup of its own." };
   if (/^(Emergency stop|==> Fatal|That makes 100 errors|\s*$)/.test(m)) return null;
   return { kind: "stop", say: `${m.replace(/\.+$/, "")}.` };
 }

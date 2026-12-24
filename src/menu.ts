@@ -53,7 +53,7 @@ export class LookSheet extends Sheet {
   private draw() {
     const s = this.get(), put = (x: Partial<Looks>, name: string) => { this.set(x); this.draw(); this.box.querySelector<HTMLElement>(`[data-k="${CSS.escape(name)}"]`)?.focus(); };
     /** Something that is only ever on or off. */
-    const flip = (label: string, key: "contrast" | "steady" | "count" | "correct") => { const i = el("input", "switch"); i.type = "checkbox"; i.checked = s[key]; i.dataset.k = label; i.setAttribute("role", "switch"); i.onchange = () => put({ [key]: i.checked }, label); return el("label", "l-row", el("span", "", label), i); };
+    const flip = (label: string, key: "contrast" | "steady" | "count" | "correct") => { const i = el("input"); i.type = "checkbox"; i.checked = s[key]; i.dataset.k = label; i.onchange = () => put({ [key]: i.checked }, label); return el("label", "l-row", el("span", "", label), i); };
     const part = (name: string, ...rows: Node[]) => el("section", "l-part", el("h3", "", name), ...rows);
     const one = (label: string, list: [string, Partial<Looks>, boolean][]) => {
       const g = el("div", "seg", ...list.map(([name, x, on]) => { const b = button("", () => put(x, `${label}${name}`), name); b.dataset.k = `${label}${name}`; b.setAttribute("role", "radio"); b.setAttribute("aria-checked", String(on)); b.tabIndex = on ? 0 : -1; return b; }));

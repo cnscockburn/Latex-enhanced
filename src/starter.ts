@@ -58,7 +58,7 @@ export class Starter {
   private tell() {
     const t = this.on, field = (name: string, i: HTMLInputElement) => el("label", "f lib-name", el("span", "", name), i);
     const pages = el("div", `proofs${t.pages.length > 1 ? " two" : ""}`, ...t.pages.map((p, n) => { const i = el("img"); i.src = p; i.alt = `${t.name}, ${n ? "inside page" : "first page"}`; return i; }));
-    this.title.placeholder = t.sample;
+    this.title.placeholder = `For example, ${t.sample}`;
     this.side.replaceChildren(pages, el("p", "t-head", t.name), el("p", "about", t.about), field(t.title, this.title), field("Your name", this.author), el("label", "check", this.example, "Start with the example text"), this.keep, this.go_, this.said);
     this.where();
   }

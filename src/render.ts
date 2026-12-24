@@ -1,6 +1,6 @@
 /** Turns pieces of LaTeX into DOM. Text is always added as text nodes, never as HTML. */
 import temml from "temml";
-import { expand, parse, type Doc, type Obj } from "./parse";
+import { expand, parse, unfold, type Doc, type Obj } from "./parse";
 import { type Entry, reference } from "./bib";
 import { checkAll, checking, cleanDoi, resultFor, stopChecking } from "./crossref";
 import { captionSpan } from "./elements";
@@ -10,7 +10,7 @@ import { marks, readPlot, type Plot } from "./plot";
 import { sketchOf } from "./diagrams";
 import { sketch } from "./sketch";
 import { readTable } from "./grid";
-import { byline, citeText, mathSource, refText } from "./print";
+import { byline, citeText, mathSource, refText, unfilled } from "./print";
 export { citeText, refText };
 
 export function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = "", ...kids: (Node | string)[]): HTMLElementTagNameMap[K] {
@@ -51,7 +51,7 @@ export function math(src: string, display: boolean, d: Pick<Doc, "macros">): { h
 
 function mathNode(src: string, display: boolean, d: Doc): HTMLElement {
   const r = math(src, display, d);
-  const n = el("span", display ? "tex-d" : "tex");
+  const n = el("span", display ? "tex-d" : src.length > 70 ? "tex long" : "tex"); // Only a long formula can be wider than the page.
   if (r.html) n.innerHTML = r.html; else { n.textContent = src; n.classList.add("raw"); }
   return n;
 }
@@ -66,14 +66,12 @@ export function tightenRoots(n: ParentNode) {
   }
 }
 
-let depth = 0;
 /** One of the paper's own macros: maths if it needs to be, otherwise its text. */
 export function macroNode(src: string, d: Doc): Node {
   const body = expand(src.replace(/\{\}$/, ""), d);
-  if (body === null || depth > 5) return el("span", "code", src);
+  if (body === null) return el("span", "code", src);
   if (/\\ensuremath/.test(body) || /^\s*\\(mathrm|mathbf|mathcal|mathbb|mathit|operatorname)\b/.test(body)) return mathNode(body, false, d);
-  depth++;
-  try { return richText(body, d); } finally { depth--; }
+  return unfold<Node>(() => richText(body, d), () => el("span", "code", src));
 }
 
 /** Formatted text for captions, cells, notes and references. */
@@ -233,13 +231,14 @@ export function drawObj(o: Obj, src: string, d: Doc, field: (f: string) => strin
       // Line breaks in a title are for the printed page; here it wraps to fit.
       const t = (field("title") ?? "Untitled").replace(/\s*\\\\(\[[^\]]*\])?\s*/g, " ");
       if (t.length > 60) h.classList.add("long");
+      if (unfilled(t)) h.classList.add("unfilled");
       h.append(richText(t, d));
       n.append(h);
       const { people, places } = byline(field("author") ?? ""), from = field("affiliation"), date = field("date")?.trim();
       const line = [...people, ...(date && date !== "\\today" ? [date] : [])];
       if (line.length) { const b = el("div", "byline"); line.forEach((x, i) => b.append(...(i ? [", "] : []), richText(x, d))); n.append(b); }
       if (from?.trim()) places.push(...from.split(/\\\\(?:\[[^\]]*\])?/).map((x) => x.trim()).filter(Boolean));
-      if (places.length) { const b = el("div", "places"); places.forEach((x, i) => b.append(...(i ? ["; "] : []), richText(x, d))); n.append(b); }
+      if (places.length) { const b = el("div", "places"); places.forEach((x, i) => b.append(...(i ? ["; "] : []), unfilled(x) ? el("span", "unfilled", richText(x, d)) : richText(x, d))); n.append(b); }
       break;
     }
     case "refs": {

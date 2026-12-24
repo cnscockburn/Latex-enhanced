@@ -18,7 +18,7 @@ import { EditorState } from "@codemirror/state";
 import { Decoration, EditorView, ViewPlugin, type DecorationSet, type ViewUpdate } from "@codemirror/view";
 import { undo } from "@codemirror/commands";
 import { Adder, adding } from "./add";
-import { closePanel, currentRegion, extensions, fileAt, model, noteDesk, notesIn, onFocusPanel, openObj, quietly, style } from "./editor";
+import { closePanel, currentRegion, extensions, fileAt, model, noteDesk, notesIn, onFocusPanel, openObj, quietly, style, leftOut } from "./editor";
 import { ask } from "./ask";
 import { Starter } from "./starter";
 import { Importer } from "./importer";
@@ -102,7 +102,9 @@ let savedDoc = "", dirty = false, hush = 0;
 function say(t: string, bad = false) {
   note.textContent = t; note.classList.toggle("bad", bad); note.classList.toggle("on", !!t);
   clearTimeout(hush);
-  if (!bad && t) hush = window.setTimeout(() => note.classList.remove("on"), 4000);
+  if (bad && t) { const b = el("button", "act", "Close"); b.type = "button"; b.onclick = () => say(""); note.append(b); }
+  // Long enough to be read.
+  else if (t) hush = window.setTimeout(() => note.classList.remove("on"), 3000 + t.length * 45);
 }
 /** The button beside the paper's name says whether it is saved, and saves it. */
 let saving = false, failed = false;
@@ -182,7 +184,7 @@ async function load(root: string, bytes: Uint8Array, place: Place | null, handle
   setFolder(place, root);
   const state = EditorState.create({ doc: p.doc, extensions: all });
   await prepare(p.doc, state.field(model).doc.graphics);
-  back.close(); review.close(false); view.setState(state); showMode(); useWords(place ? idOf(place, root) : root); talk(); finder.again(); tasks.use(place ? idOf(place, root) : root);
+  back.close(); review.close(false); view.setState(state); view.dispatch({ selection: { anchor: 0 }, userEvent: "select" }); showMode(); useWords(place ? idOf(place, root) : root); talk(); finder.again(); tasks.use(place ? idOf(place, root) : root);
   nameEl.textContent = document.title = root.split("/").pop()!;
   showDirty(false); say(""); versions.leave();
   notice.hidden = !p.missing.length && !!place || !p.missing.length && !/\\includegraphics/.test(p.doc);
@@ -352,6 +354,7 @@ const all = [Review.keys(() => review), drafting, EditorView.domEventHandlers({ 
   selbar.changed(u); review.changed(u); if (u.docChanged) lefts();
   if (modeOf(u.startState) !== modeOf(u.state)) showMode();
   if (u.docChanged) { markDirty(); finder.changed(u.changes); }
+  for (const t of u.transactions) for (const e of t.effects) if (e.is(leftOut)) say(e.value);
   if (u.docChanged) { pinned = null; if (u.view.hasFocus) page.classList.add("writing"); count(); if (settings.steady && u.view.hasFocus && u.transactions.some((t) => t.isUserEvent("input"))) steady(); }
   if (u.selectionSet || u.docChanged) { touched ||= u.view.hasFocus || panel.focused; pages.follow(); }
   if (u.docChanged || u.selectionSet || u.focusChanged || u.startState.field(model) !== u.state.field(model)) queueMicrotask(() => refresh(u.docChanged));

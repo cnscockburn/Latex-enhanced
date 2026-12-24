@@ -16,6 +16,7 @@ type Lead = "text" | "things";
 const button = (cls: string, run: () => void, ...x: (Node | string)[]) => { const b = el("button", cls, ...x); b.type = "button"; b.onclick = run; return b; };
 const KEY = "plan:lead", many = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
+const ASK = "What does this paragraph say?";
 export class PlanView {
   private box = el("dialog", "map plan");
   private get: (() => PlanDesk) | null = null;
@@ -28,11 +29,14 @@ export class PlanView {
   private menu: HTMLElement | null = null;
   /** Drops a click that only ended a drag. */
   private moved = false;
+  /** An empty point just left with the mouse. It goes once the click is over, so that nothing moves from under it. */ private leaving: [number, number] | null = null; private held = false;
   constructor(private back: () => void) {
     document.body.append(this.box);
     this.box.setAttribute("aria-label", "Plan of this paper");
     try { if (localStorage.getItem(KEY) === "things") this.lead = "things"; } catch { /* private window */ }
     this.box.addEventListener("cancel", (e) => { e.preventDefault(); if (this.menu) { this.shutMenu(); return; } this.shut(); });
+    this.box.addEventListener("pointerdown", () => { this.held = true; }, true);
+    for (const up of ["pointerup", "pointercancel"]) addEventListener(up, () => { this.held = false; if (this.leaving) setTimeout(() => this.settle()); }, true);
     this.box.addEventListener("pointerdown", (e) => { if (this.menu && !this.menu.contains(e.target as Node)) this.shutMenu(false); }, true);
     this.box.addEventListener("keydown", (e) => {
       if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== "z") return;
@@ -76,7 +80,8 @@ export class PlanView {
   private apply(c: Change[] | null): boolean { if (!c) return false; this.x.apply(c); this.load(); return true; }
   private total() {
     const rows = this.parts.flatMap((q) => q.rows), left = rows.filter((r) => !r.written).length, make = rows.flatMap((r) => r.things).filter((t) => t.planned).length;
-    this.sum.textContent = `${this.x.name}: ${[many(rows.filter((r) => r.written).length, "paragraph"), left ? `${left} to write` : "", make ? `${make} to make` : ""].filter(Boolean).join(", ")}`;
+    const plan = rows.some((r) => r.note);
+    this.sum.textContent = !plan && rows.length ? "Write the point each paragraph makes. Drag a dot to move its paragraph." : `${this.x.name}: ${[many(rows.filter((r) => r.written).length, "paragraph"), left ? `${left} to write` : "", make ? `${make} to make` : ""].filter(Boolean).join(", ")}`;
   }
 
   // --- drawing ---
@@ -97,10 +102,10 @@ export class PlanView {
     const now = () => this.parts[i].rows[j], dot = el("button", "pl-dot"), text = el("textarea"), things = el("div", "pl-things"), out = el("div", `pl-row${r.written ? "" : " is-planned"}`, dot, text, things);
     out.dataset.at = `${i}.${j}`; dot.type = "button"; dot.dataset.f = `${i}.${j}.dot`;
     const label = r.written ? "Go to this paragraph" : r.note ? "Write this paragraph" : "Go to this place"; dot.setAttribute("aria-label", label); dot.title = `${label}${r.whole ? ". Drag to move it" : ""}`;
-    dot.onclick = () => { if (this.moved) { this.moved = false; return; } const y = now(); this.shut(() => (y.written || !y.note ? this.x.go(y.at) : this.x.write(y))); };
+    dot.onclick = () => { if (this.moved) { this.moved = false; return; } const y = now(); if (y) this.shut(() => (y.written || !y.note ? this.x.go(y.at) : this.x.write(y))); };
     if (r.whole) this.drag(dot, out, i, j);
     const said = r.said ? richText(r.said, this.x.doc).textContent!.replace(/\s+/g, " ").trim() : "";
-    text.rows = 1; text.value = text.dataset.was = r.note?.text ?? ""; text.placeholder = r.written ? said || "What this paragraph says" : "What will this paragraph say?"; text.dataset.f = `${i}.${j}`;
+    text.rows = 1; text.value = text.dataset.was = r.note?.text ?? ""; text.placeholder = r.written ? (said ? `Begins “${said}”` : ASK) : "What will this paragraph say?"; if (r.written) { const idle = text.placeholder; text.onfocus = () => { text.placeholder = ASK; }; text.addEventListener("blur", () => { text.placeholder = idle; }); } text.dataset.f = `${i}.${j}`;
     text.setAttribute("aria-label", r.written ? `Point of the paragraph that begins: ${said}` : "Point still to be written");
     if (!r.written && !r.note) { text.placeholder = ""; text.setAttribute("aria-label", "Add a point here"); }
     const keep = () => {
@@ -125,7 +130,7 @@ export class PlanView {
   private thing(t: Thing, i: number, j: number, k: number): HTMLElement {
     const now = () => this.parts[i].rows[j].things[k], { doc, text } = this.x;
     if (t.planned) {
-      const says = el("textarea"), make = button("act", () => { const y = now(); this.shut(() => this.x.make(y)); }, "Make"), drop = button("act", () => { this.apply(dropThing(this.x.text, now())); this.draw(`${i}.${j}`); }, "Remove");
+      const says = el("textarea"), make = button("act", () => { const y = now(); if (y) this.shut(() => this.x.make(y)); }, "Make"), drop = button("act", () => { this.apply(dropThing(this.x.text, now())); this.draw(`${i}.${j}`); }, "Remove");
       make.setAttribute("aria-label", `Make this ${t.name.toLowerCase()}`); make.title = `Make the ${t.name.toLowerCase()} in the paper`; drop.setAttribute("aria-label", `Remove this planned ${t.name.toLowerCase()}`);
       says.rows = 1; says.value = says.dataset.was = t.planned.text; says.placeholder = t.sort === "quotation" ? "Which words?" : "What will it show?"; says.setAttribute("aria-label", `${t.name}, still to be made`); says.dataset.f = `${i}.${j}.${k}`;
       says.oninput = () => { if (says.value.includes("\n")) says.value = says.value.replace(/\s*\n\s*/g, " "); this.grow(); };
@@ -139,7 +144,7 @@ export class PlanView {
     else art.append(el("pre", "", src.replace(/^\s*\\begin\{\w+\*?\}(\[[^\]]*\])?(\{[^}]*\})?\n?|\n?\\end\{\w+\*?\}\s*$/g, "")));
     const b = el("div", `pl-thing is-${t.sort}${art.querySelector(".caption") ? " has-cap" : ""}`, art, el("span", "pl-name", t.name));
     b.tabIndex = 0; b.setAttribute("role", "button"); b.setAttribute("aria-label", `${t.name}${cap ? `: ${richText(cap, doc).textContent}` : ""}. Go to it in the paper`); b.title = "Go to it in the paper"; b.dataset.f = `${i}.${j}.${k}`;
-    const go = () => { const at = now().from; this.shut(() => this.x.go(at)); };
+    const go = () => { const at = now()?.from; if (at !== undefined) this.shut(() => this.x.go(at)); };
     b.onclick = (e) => { if (!(e.target as Element).closest("button")) go(); }; b.onkeydown = (e) => { if (e.target === b && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); go(); } };
     return b;
   }
@@ -162,9 +167,12 @@ export class PlanView {
   // --- changing it ---
   private insert(i: number, j: number) {
     const q = this.parts[i], after = q.rows[j] ?? null;
+    if (this.leaving && this.leaving[0] === i && this.leaving[1] > j) this.leaving[1]++;
     if (this.apply(addPoint(this.x.text, this.x.doc, q, after))) this.draw(`${i}.${j + 1}`);
   }
+  private settle() { const l = this.leaving; this.leaving = null; if (!l) return; if (!this.box.open) this.load(); this.gone(...l); }
   private gone(i: number, j: number, back = false) {
+    if (this.held) { this.leaving = [i, j]; return; }
     const r = this.parts[i]?.rows[j];
     if (!r || r.written || (r.things.length && !r.note)) return;
     if (r.things.length ? !this.apply(setPoint(this.x.text, this.x.doc, { ...r, written: true }, "")) : !this.apply(dropRow(this.x.text, r))) return;
