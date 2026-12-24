@@ -22,7 +22,7 @@ export interface Form {
   focus(fresh: boolean): void;
   destroy(): void;
 }
-export interface Shop { text(): string; /** Opens the picture list beside a button; calls back with the one picked. */ picture(from: HTMLElement, now: string, done: (name: string) => void): void }
+export interface Shop { text(): string; /** Opens the picture list beside a button; calls back with the one picked. */ picture(from: HTMLElement, now: string, done: (name: string) => void): void; /** Opens the diagrams to choose one, or to change this one. */ diagram(now: string, done: ((name: string) => void) | null): void }
 
 export const act = (t: string, f: () => void) => { const b = el("button", "act", t); b.type = "button"; b.onclick = f; return b; };
 export const row = (name: string, ...kids: Node[]) => el("div", "f", el("span", "", name), ...kids);
@@ -239,6 +239,39 @@ export class PictureForm implements Form {
     })));
   }
   focus() { if (this.caption) this.caption.focus(); else if (this.one.hidden) this.many.querySelector<HTMLElement>("button")?.focus({ preventScroll: true }); else this.range.focus({ preventScroll: true }); }
+  destroy() { this.caption?.destroy(); }
+}
+
+// --- diagrams ---
+const DIAGRAM = /(?<!\\)%.*|\\diagram[ \t]*\{([^{}\n]*)\}/g;
+/** Where the name is, if the figure draws exactly one diagram from the file. */
+export function readDiagram(s: string): Span | null {
+  const all = [...s.matchAll(DIAGRAM)].filter((m) => m[1] !== undefined);
+  if (all.length !== 1 || /\\includegraphics|\\begin\{tikzpicture\}/.test(s)) return null;
+  const to = all[0].index + all[0][0].length - 1;
+  return { from: to - all[0][1].length, to };
+}
+export class DiagramForm implements Form {
+  readonly dom = el("div", "form pic-form");
+  private caption: Piece | null;
+  private name = el("span", "path");
+  private wide;
+  constructor(private host: Host, shop: Shop) {
+    this.caption = captionSpan(host.src()) ? caption(host, "What the diagram shows") : null;
+    this.wide = across(host, shop, "figure");
+    const edit = act("Edit", () => shop.diagram(this.name.textContent!, null)), change = act("Change", () => shop.diagram(this.name.textContent!, (n) => { const s = host.src(), p = readDiagram(s); if (p) host.put(s.slice(0, p.from) + n + s.slice(p.to), "input"); this.sync(); }));
+    edit.setAttribute("aria-label", "Edit the diagram"); change.setAttribute("aria-label", "Use another diagram");
+    this.dom.append(...(this.caption ? [row("Caption", this.caption.dom)] : []), el("div", "p-row dg-row", this.name, edit, change), this.wide.dom);
+    undoKeys(this.dom, host, () => this.sync());
+    this.sync();
+  }
+  sync() {
+    const s = this.host.src(), p = readDiagram(s);
+    if (!p || (this.caption && !this.caption.sync())) return false;
+    this.name.textContent = s.slice(p.from, p.to); this.wide.sync();
+    return true;
+  }
+  focus() { if (this.caption) this.caption.focus(); else this.dom.querySelector<HTMLElement>("button")?.focus({ preventScroll: true }); }
   destroy() { this.caption?.destroy(); }
 }
 

@@ -1,10 +1,16 @@
-import "@fontsource/stix-two-text/latin-400.css";
-import "@fontsource/stix-two-text/latin-400-italic.css";
-import "@fontsource/stix-two-text/latin-600.css";
-import "@fontsource/stix-two-text/latin-600-italic.css";
-import "@fontsource/stix-two-text/latin-ext-400.css";
-import "@fontsource/stix-two-text/latin-ext-400-italic.css";
-import "@fontsource/stix-two-text/greek-400.css";
+import "@fontsource/libertinus-serif/latin-400.css";
+import "@fontsource/libertinus-serif/latin-400-italic.css";
+import "@fontsource/libertinus-serif/latin-600.css";
+import "@fontsource/libertinus-serif/latin-600-italic.css";
+import "@fontsource/libertinus-serif/latin-ext-400.css";
+import "@fontsource/libertinus-serif/latin-ext-400-italic.css";
+import "@fontsource/libertinus-serif/latin-ext-600.css";
+import "@fontsource/libertinus-serif/greek-400.css";
+import "@fontsource/libertinus-sans/latin-400.css";
+import "@fontsource/libertinus-sans/latin-400-italic.css";
+import "@fontsource/libertinus-sans/latin-700.css";
+import "@fontsource/libertinus-sans/latin-ext-400.css";
+import "@fontsource/libertinus-sans/greek-400.css";
 import "@fontsource/jetbrains-mono/latin-400.css";
 import "./temml.css";
 import "./style.css";
@@ -12,18 +18,23 @@ import { EditorState } from "@codemirror/state";
 import { Decoration, EditorView, ViewPlugin, type DecorationSet, type ViewUpdate } from "@codemirror/view";
 import { undo } from "@codemirror/commands";
 import { Adder, adding } from "./add";
-import { closePanel, currentRegion, extensions, fileAt, model, noteDesk, notesIn, onFocusPanel, quietly, style } from "./editor";
+import { closePanel, currentRegion, extensions, fileAt, model, noteDesk, notesIn, onFocusPanel, openObj, quietly, style } from "./editor";
 import { ask } from "./ask";
 import { Starter } from "./starter";
+import { Importer } from "./importer";
 import { firstGap } from "./templates";
 import { appShelf, asked, beforeClose, dress, inApp, openSaved, saveZip } from "./native";
-import { styles, withoutNotes, zip } from "./bundle";
+import { styles, unzip, withoutNotes, zip } from "./bundle";
 import { CountSheet, LookSheet, PaperMenu, type Row, type Tally } from "./menu";
 import { Find, found } from "./find";
 import { lit, Tasks } from "./tasks";
 import { browserShelf, differs, Keeper, offer, readCopy } from "./spare";
 import { dropWord, howMany, nextSlip, openAt, ownWords, speak, speaking, spelling, useWords, type Speech } from "./spell";
 import { Pages } from "./pages";
+import { fromOthers, ReturnBox } from "./returned";
+import { matchWord, readWord, WANTED, type Sent } from "./docxread";
+import { toWord } from "./docx";
+import { recall } from "./exports";
 import { Exporter, type ExportDesk, type Parcel } from "./exporter";
 import { change, drafting, Review } from "./review";
 import { modeOf, type Mode } from "./mode";
@@ -31,10 +42,17 @@ import { SelBar } from "./selbar";
 import { engineOf } from "./texlog";
 import { Versions, type Desk } from "./versions";
 import { needsTrust, since, type Version } from "./git";
-import { askFolder, canMake, decode, newFolder, download, encode, idOf, open, recents, remember, save, type Opened, type Place, type Recent } from "./file";
+import { askFile, askFolder, canMake, decode, newFolder, download, encode, idOf, open, recents, remember, save, type Opened, type Place, type Recent } from "./file";
 import { forget, gallery, keepPicture, lost, prepare, refreshPictures, setFolder } from "./images";
 import { Library, type Shelf } from "./library";
-import { fileStem, mentions, renamed, swapped, stemOf, usesOf } from "./pictures";
+import { DiagramLibrary, type DiagramShelf } from "./diagramlib";
+import { addDiagram, adopt, figureOf, prelude, removeDiagram, renameDiagram, setCode, strays } from "./diagrams";
+import { PlanView, type PlanDesk } from "./planview";
+import { startWriting, type Thing } from "./plan";
+import { redraw, setEasel } from "./sketch";
+import { safe } from "./piece";
+import { blankTable } from "./grid";
+import { figure, fileStem, mentions, renamed, swapped, stemOf, usesOf } from "./pictures";
 import { assemble, join, MARKS, startOf, takeApart, whereIs, type Part } from "./project";
 import { OUT, regionAt } from "./parse";
 import { Palette, type Item } from "./palette";
@@ -46,8 +64,8 @@ import { typing } from "./typing";
 import { correcting } from "./correct";
 import { passageAt } from "./trace";
 import { add, headingAt, linked, move, nameFor, pathFor, placeOf, split, supply, takeOut, type Spot } from "./arrange";
-import { slug, unique } from "./elements";
-import type { Change } from "./plot";
+import { need, slug, unique } from "./elements";
+import { blankGraph, type Change } from "./plot";
 import { Panel } from "./panel";
 import { el, paintRefs, refDesk, richText, tightenRoots } from "./render";
 import { checkAll, onChecked } from "./crossref";
@@ -66,7 +84,7 @@ function applySettings() {
   const r = document.documentElement;
   r.dataset.theme = settings.theme === "auto" ? (dark.matches ? "dark" : "light") : settings.theme;
   r.dataset.contrast = settings.contrast ? "high" : "";
-  r.style.setProperty("--size", `${settings.size}px`);
+  r.style.setProperty("--size", `${settings.size * 1.08}px`); // Libertinus is drawn a little small for its size
   try { localStorage.setItem("settings", JSON.stringify(settings)); } catch { /* private window */ }
   dressUp();
 }
@@ -164,7 +182,7 @@ async function load(root: string, bytes: Uint8Array, place: Place | null, handle
   setFolder(place, root);
   const state = EditorState.create({ doc: p.doc, extensions: all });
   await prepare(p.doc, state.field(model).doc.graphics);
-  review.close(false); view.setState(state); showMode(); useWords(place ? idOf(place, root) : root); talk(); finder.again(); tasks.use(place ? idOf(place, root) : root);
+  back.close(); review.close(false); view.setState(state); showMode(); useWords(place ? idOf(place, root) : root); talk(); finder.again(); tasks.use(place ? idOf(place, root) : root);
   nameEl.textContent = document.title = root.split("/").pop()!;
   showDirty(false); say(""); versions.leave();
   notice.hidden = !p.missing.length && !!place || !p.missing.length && !/\\includegraphics/.test(p.doc);
@@ -181,7 +199,7 @@ async function load(root: string, bytes: Uint8Array, place: Place | null, handle
   refresh(true); tally();
   lefts();
   if (place) void Promise.resolve(remember(place, root)).catch(() => {});
-  drawn = true; dressUp(); pages.fresh(); looked = 0; void newsOf(true);
+  redraw(); drawn = true; dressUp(); pages.fresh(); looked = 0; void newsOf(true);
   keeper.use(shelfOf(paper)); void recover().catch((e) => say(`The recovery copy couldn’t be read: ${(e as Error).message}`, true));
 }
 /** Reads the paper from disk again, without losing your place in it. */
@@ -201,18 +219,22 @@ async function catchUp() {
   }
 }
 const attempt = (f: () => Promise<void>) => f().catch((e) => say((e as Error).message, true));
+const MD = /\.(md|markdown)$/i;
+/** Nothing here is written back to the file, so mixed line endings do no harm. */
+const decodeLoosely = (b: Uint8Array) => { try { return new TextDecoder("utf-8", { fatal: true }).decode(b); } catch { throw new Error("This file isn’t saved as UTF-8, so its accented letters can’t be read. Convert it to UTF-8, then open it again."); } };
 async function openFile() {
   if (!(await leave())) return;
   const f = await open();
-  if (f) await load(f.name, f.bytes, f.place ?? null, f.handle);
+  if (f && MD.test(f.name)) await importer.show({ name: f.name, text: decodeLoosely(f.bytes), place: f.place ?? null, path: f.name });
+  else if (f) await load(f.name, f.bytes, f.place ?? null, f.handle);
 }
 /** Makes a new paper's files, in a new folder of their own, and opens it. */
-async function newPaper(files: Map<string, string>, folder: string): Promise<string | true | null> {
+async function newPaper(files: Map<string, string | Uint8Array<ArrayBuffer>>, folder: string): Promise<string | true | null> {
   if (!(await leave())) return null;
-  const enc = new TextEncoder(), root = "main.tex";
-  if (!canMake()) { await load(root, enc.encode(files.get(root)!), null); savedDoc = ""; showDirty(true); begin(); return true; }
+  const enc = new TextEncoder(), root = "main.tex", bytes = (t: string | Uint8Array<ArrayBuffer>) => (typeof t === "string" ? enc.encode(t) : t);
+  if (!canMake()) { await load(root, bytes(files.get(root)!), null); savedDoc = ""; showDirty(true); begin(); return true; }
   const place = await newFolder(folder);
-  for (const [p, t] of files) if (!(await place.add!(p, enc.encode(t)))) return `There is already a file called ${p} there`;
+  for (const [p, t] of files) if (!(await place.add!(p, bytes(t)))) return `There is already a file called ${p} there`;
   await load(root, (await place.read(root))!, place);
   begin();
   return true;
@@ -324,8 +346,9 @@ function tally() {
   countEl.setAttribute("aria-label", `Word count. ${at ? `This section ${num(at.n)}, ` : ""}whole paper ${num(t.total)}`); countEl.title = "Word count. Click to choose what’s included.";
 }
 const count = () => { if (!counting) counting = window.setTimeout(tally, 350); };
-const all = [Review.keys(() => review), drafting, EditorView.domEventHandlers({ contextmenu: (e, v) => openAt(v, e) }), spelling, adding, typing(() => adder.mention()), correcting(() => settings.correct), paragraph, found, lit, extensions(), EditorView.updateListener.of((u) => {
+const all = [Review.keys(() => review), drafting, EditorView.domEventHandlers({ contextmenu: (e, v) => openAt(v, e) }), spelling, adding, typing(() => adder.mention()), correcting(() => settings.correct), paragraph, found, lit, fromOthers, extensions(), EditorView.updateListener.of((u) => {
   if (u.docChanged || u.selectionSet) tasks.changed(u);
+  back.changed(u);
   selbar.changed(u); review.changed(u); if (u.docChanged) lefts();
   if (modeOf(u.startState) !== modeOf(u.state)) showMode();
   if (u.docChanged) { markDirty(); finder.changed(u.changes); }
@@ -335,7 +358,7 @@ const all = [Review.keys(() => review), drafting, EditorView.domEventHandlers({ 
   else if (u.geometryChanged) panel.place();
 })];
 const view = new EditorView({ state: EditorState.create({ doc: "", extensions: all }), parent: document.querySelector("#editor")! });
-const adder = new Adder(view, { pictures: () => gallery(paper.root), get keep() { return paper.place?.add ? (f: File, as?: string) => keepPicture(f, paper.root, as) : null; }, findFolder: () => void attempt(findFolder), say, task: () => review.start("todo"), suggest: () => review.start("edit"), async newBib() {
+const adder = new Adder(view, { pictures: () => gallery(paper.root), get keep() { return paper.place?.add ? (f: File, as?: string) => keepPicture(f, paper.root, as) : null; }, findFolder: () => void attempt(findFolder), say, diagram: (done) => diagrams.show(diagramShelf, { pick: done, fresh: !view.state.field(model).doc.diagrams.size && !!paper.place }), task: () => review.start("todo"), suggest: () => review.start("edit"), async newBib() {
     if (!paper.place?.add) return null;
     const base = paper.root.includes("/") ? paper.root.slice(0, paper.root.lastIndexOf("/") + 1) : "";
     for (const n of ["refs", "references", ...Array.from({ length: 50 }, (_, i) => `refs-${i + 2}`)]) if (!(await paper.place.read(`${base}${n}.bib`))) return `${base}${n}.bib`;
@@ -345,22 +368,24 @@ refDesk.add = (from) => adder.addWorks(() => from.getBoundingClientRect());
 const panel = new Panel(view, {
   picture: (from, now, done) => adder.pickPicture(() => from.getBoundingClientRect(), now, done),
   works: (from, now, done) => adder.pickWorks(() => from.getBoundingClientRect(), now, done, "", () => from.focus({ preventScroll: true })),
+  diagram: (now, done) => diagrams.show(diagramShelf, done ? { pick: done } : { edit: now }),
   added: (p) => say(`Added ${p.join(" and ")} to the document setup`),
 });
 margin.append(panel.dom);
-const finder = new Find(view, { toggled: (open) => { if (open) tasks.close(); page.classList.toggle("finding", open); if (open && pages.full) pages.size(false); }, touch: () => { touched = true; pinned = null; } });
+const finder = new Find(view, { toggled: (open) => { if (open) { tasks.close(); back.close(); } page.classList.toggle("finding", open); if (open && pages.full) pages.size(false); }, touch: () => { touched = true; pinned = null; } });
 const tasks = new Tasks(view, {
   start: (way) => { if (!caretShown()) view.dispatch({ effects: EditorView.scrollIntoView(view.state.selection.main.head, { y: "center" }) }); review.start(way); }, name: () => settings.name, named: (name) => set({ name }),
-  toggled: (open) => { if (open) finder.close(); page.classList.toggle("finding", open); tasksEl.setAttribute("aria-pressed", String(open)); if (open && pages.full) pages.size(false); }, touch: () => { touched = true; pinned = null; },
+  toggled: (open) => { if (open) { finder.close(); back.close(); } page.classList.toggle("finding", open); tasksEl.setAttribute("aria-pressed", String(open)); if (open && pages.full) pages.size(false); }, touch: () => { touched = true; pinned = null; },
 });
+const back = new ReturnBox(view, { toggled: (open) => { if (open) { finder.close(); tasks.close(false); if (view.state.field(model).session) closePanel(view, false); if (pages.full) pages.size(false); } page.classList.toggle("finding", open); }, touch: () => { touched = true; pinned = null; } });
 const review = new Review(view, { say, by: () => (modeOf(view.state) === "review" ? settings.name.trim() : ""), show: (from) => tasks.showNote(from), opened: () => { selbar.hide(); if (slim.matches) tasks.close(false); } });
 const task = { name: "Add a task", title: "Write a task about this (Ctrl+Alt+M)", run: () => review.start("todo") }, wording = { name: "Suggest an edit", title: "Write new wording, to accept or reject later (Ctrl+Alt+E)", run: () => review.start("edit") };
 const selbar = new SelBar(view, (words) => (modeOf(view.state) === "view" ? [] : modeOf(view.state) === "review" ? [...(words ? [wording] : []), task, { name: "Add a note", title: "Write a note about this", run: () => review.start("note") }, ...(words ? [{ name: "Suggest deleting", title: "Suggest taking these words out (Delete)", run: () => review.strike() }] : [])] : !words ? [] : [
   { name: "Bold", title: "Bold (Ctrl+B)", run: () => { style("textbf")(view); } }, { name: "Italic", title: "Emphasis (Ctrl+I)", run: () => { style("emph")(view); } },
   task, wording,
 ]));
-noteDesk.tick = (from) => tasks.tick(from); noteDesk.show = (from) => tasks.showNote(from);
-margin.prepend(finder.dom, tasks.dom);
+noteDesk.tick = (from) => tasks.tick(from); noteDesk.show = (from) => { if (notesIn(view.state).some((n) => n.from === from && n.kind === "point")) showPlan(from); else tasks.showNote(from); };
+margin.prepend(finder.dom, tasks.dom, back.dom);
 
 // --- the printed pages ---
 const slim = matchMedia("(max-width: 1080px)"), pressEl = document.querySelector<HTMLElement>("#press")!, barEl = document.querySelector<HTMLElement>("#bar")!;
@@ -418,20 +443,34 @@ async function savePdf(): Promise<string | null> {
   return paper.place!.press!.save(paper.root, `${fileName()}.pdf`);
 }
 /** Everything about getting the paper out: the checks, the PDF and the files. */
-function showExport() {
+function showExport(kind?: "pdf" | "word" | "md" | "zip") {
   const desk: ExportDesk = {
     name: paper.place ? `${paper.place.name} / ${paper.root}` : paper.root, id: paper.place ? idOf(paper.place, paper.root) : paper.root, dirty: () => dirty, press: inApp || !!paper.place?.press, pages: () => pages.count,
     async facts() {
       const text = view.state.doc.toString(), { doc } = view.state.field(model), base = baseOf(), all = await paper.place?.pictures?.().catch(() => null);
       return { text, doc, notes: notesIn(view.state), flags: tasks.live(), issues: survey(text, doc, paper.root, paper.missing).issues, words: counts().total, slips: speaking() ? howMany(view) : null, press: inApp || !!paper.place?.press, problems: pages.verdict, pictures: all?.filter((p) => p.startsWith(base)).map((p) => p.slice(base.length)) ?? null, missing: lost([...new Set(mentions(text).map((m) => m.name))]) };
     },
+    paper: () => ({ text: view.state.doc.toString(), doc: view.state.field(model).doc, notes: notesIn(view.state), stem: fileName() }), back: () => void attempt(() => fromWord()),
     make: () => pages.ready(), pdf: savePdf, parcel, face: (w) => pages.face(w), preview: () => { if (!pages.open) pages.show(false); }, open: (path, show) => void openSaved(path, show).catch((e) => say((e as Error).message, true)),
     go(p) {
       if (p.at !== undefined) { if (!tasks.showNote(p.at, true)) goNear(p.at); }
       else if (p.go === "flags") tasks.show("flags"); else if (p.go === "pdf") { if (!pages.open) pages.show(false); pages.list_(); } else if (p.go === "spelling") proof(); else if (p.go === "pictures") void library.show(shelf); else if (p.go === "refs") toRefs(); else if (p.go === "words") counter.show(settings.count ? countEl : null);
     },
   };
-  exporter.show(desk);
+  exporter.show(desk, kind);
+}
+/** Opens a file sent back from Word, to go through its changes. */
+async function fromWord(given?: File) {
+  const f = given ?? (await askFile(".docx")); if (!f) return;
+  let parts: Map<string, string>;
+  try { const dec = new TextDecoder(); parts = new Map([...(await unzip(new Uint8Array(await f.arrayBuffer()), WANTED))].map(([k, v]) => [k, dec.decode(v)])); } catch { throw new Error(`${f.name} couldn’t be read. Save it as a .docx in Word, then open it again.`); }
+  const w = readWord(parts), sent: Sent | null = w.id ? await recall(w.id).catch(() => null) : null, text = view.state.doc.toString(), { doc } = view.state.field(model);
+  // The words are worked out the way they are sent, so that the same paragraph reads the same.
+  const mine = toWord(text, doc, { pics: new Map(), edits: [], tasks: [], track: false, id: "", when: new Date() }).lines, m = matchWord(text, doc, mine, w, sent, notesIn(view.state));
+  if (m.of > 4 && m.hits < m.of * .3) throw new Error(`${f.name} doesn’t match this paper: ${m.hits} of its ${m.of} paragraphs are here. Open the paper it came from, then try again.`);
+  if (modeOf(view.state) !== "review") change(view, "review");
+  // The change of mode opens Tasks, and this takes its place.
+  setTimeout(() => back.show(f.name, w.id, m));
 }
 /** Shows a place in the paper, and leaves the cursor there. */
 function goNear(at: number) { touched = true; pinned = null; view.focus(); view.dispatch({ selection: { anchor: at }, effects: [quietly.of(null), EditorView.scrollIntoView(at, { y: "center" })] }); }
@@ -565,20 +604,22 @@ function commands(): Item[] {
   const list: Item[] = [
     ...(dirty || !paper.place ? [next("Save", "Ctrl S", () => void saveFile())] : []),
     next(pages.open ? (dirty ? "Update the PDF preview" : "Close the PDF preview") : "Open the PDF preview", "Ctrl Enter", showPages),
-    next("Export: checks, the PDF, and files for a journal", undefined, showExport),
-    ...way("edit", "Edit: write in the paper"), ...way("review", "Review: suggest edits and add tasks without changing the paper"), ...way("view", "View: read the paper with nothing in the way"),
+    next("Export: checks, the PDF, and Word, Markdown, and files for a journal", undefined, () => showExport()),
+    ...way("edit", "Edit: write in the paper"), ...way("review", "Review: suggest edits and add tasks without changing the paper"), ...way("view", "View: read the paper without tasks, notes or controls"),
     next("Find and replace", "Ctrl F", () => finder.show()),
     { ...next("Check the spelling", "F7", proof), deep: !howMany(view) },
     ...(ownWords().length ? [{ ...next("Dictionary: words added to this paper", undefined, showWords), deep: true }] : []),
     next("Tasks: to do, suggested edits and notes", "Ctrl Shift L", showTasks),
     { ...next("Add a task: about the selected words", "Ctrl Alt M", () => review.start("todo")), deep: true }, { ...next("Suggest an edit: to the selected words", "Ctrl Alt E", () => review.start("edit")), deep: true },
     { ...next("Editing flags: repeated words, unfinished sentences, missing references", undefined, () => tasks.show("flags")), deep: true },
-    next("Pictures", undefined, () => void library.show(shelf)),
+    next("Pictures", undefined, () => void library.show(shelf)), next("Diagrams: drawn with TikZ, kept in one file", undefined, () => diagrams.show(diagramShelf)),
+    next("Plan: points, with their figures, tables and quotations", undefined, () => showPlan()),
     next("Structure: see and arrange sections and files", undefined, showMap),
     ...(paper.place?.git ? [{ ...next("Changes: what is new, earlier versions, sharing", "Ctrl Shift G", showChanges), name: "Changes versions history sharing git commit push pull send get" }, next("Passage history: earlier wordings of a paragraph", "Ctrl Shift H", showPast)] : []),
     next("Settings: theme, text size, focus, spelling", undefined, () => looks.show(null)),
     { group: "Paper", name: "Word count: section, paper, and what to leave out", deep: true, run: () => counter.show(settings.count ? countEl : null) },
-    { group: "Paper", name: "Export save the PDF send to a journal submit zip arXiv", title: () => document.createTextNode("Export the PDF or the files for a journal"), deep: true, run: showExport },
+    { group: "Paper", name: "Export save the PDF send to a journal submit zip arXiv", title: () => document.createTextNode("Export the PDF or the files for a journal"), deep: true, run: () => showExport("pdf") },
+    { group: "Paper", name: "Changes from Word: open a marked-up docx, tracked changes, comments", title: () => document.createTextNode("Bring back changes from Word…"), deep: true, run: () => void attempt(() => fromWord()) }, { group: "Paper", name: "Export to Word docx", title: () => document.createTextNode("Export to Word"), deep: true, run: () => showExport("word") }, { group: "Paper", name: "Export to Markdown md", title: () => document.createTextNode("Export to Markdown"), deep: true, run: () => showExport("md") },
     { group: "Style", deep: true, name: "Bold", hint: "Ctrl B", run: () => { style("textbf")(view); } },
     { group: "Style", deep: true, name: "Emphasis", hint: "Ctrl I", run: () => { style("emph")(view); } },
     { group: "References", deep: true, name: "Add references: DOI, arXiv, BibTeX or title", run: () => { const c = view.coordsAtPos(view.state.selection.main.head); adder.addWorks(() => (c && c.top > TOP && c.bottom < innerHeight ? new DOMRect(c.left, c.top, 0, c.bottom - c.top) : new DOMRect(innerWidth / 2 - 260, 90, 0, 0))); } },
@@ -601,7 +642,7 @@ function commands(): Item[] {
 const fileCommands = (): Item[] => [
   { group: "Paper", name: paper.place ? "Save a copy of the main file…" : "Save as…", hint: "Ctrl Shift S", run: () => void saveFile(true) },
   { group: "Paper", name: "Open a paper’s folder…", hint: "Ctrl Shift O", run: () => void attempt(openFolder) },
-  { group: "Paper", name: "Open a single file…", hint: "Ctrl O", run: () => void attempt(openFile) },
+  { group: "Paper", name: "Open a single file, LaTeX or Markdown…", hint: "Ctrl O", run: () => void attempt(openFile) },
   { group: "Paper", name: "Start a new paper: templates…", ...(inApp ? { hint: "Ctrl N" } : {}), run: () => starter.show() },
 ];
 /** The file you are in. */
@@ -612,9 +653,85 @@ function fileNow(): string {
 const others = async (): Promise<Item[]> => (await recents()).filter((r) => !paper.place || r.id !== idOf(paper.place, paper.root)).map((r) => ({ group: "Recent", name: `${r.name} / ${r.root}`, run: () => void attempt(() => openRecent(r)) }));
 const paperBox = new PaperMenu(() => view.focus()), looks = new LookSheet(() => view.focus(), () => settings, set), exporter = new Exporter(() => view.focus()), counter = new CountSheet(() => view.focus(), counts, () => settings, set);
 const map = new PaperMap(() => view.focus());
-const starter = new Starter(() => view.focus(), newPaper, canMake);
+const importer = new Importer({
+  back: () => view.focus(), folders: canMake, folder: () => askFolder(),
+  async make(files, folder) { if (canMake()) return newPaper(files, folder); download(await zip([...files]), `${folder}.zip`); return true; },
+});
+const starter = new Starter(() => view.focus(), newPaper, canMake, () => void attempt(openFile));
+/** A Markdown file dropped anywhere becomes a paper. */
+addEventListener("dragover", (e) => { if ([...(e.dataTransfer?.items ?? [])].some((i) => i.kind === "file")) e.preventDefault(); });
+addEventListener("drop", (e) => {
+  if (e.defaultPrevented || document.querySelector("dialog[open]")) return;
+  const files = [...(e.dataTransfer?.files ?? [])], f = files.find((x) => MD.test(x.name)), word = files.find((x) => /\.docx$/i.test(x.name)); if (!files.length) return;
+  e.preventDefault(); if (word && !f) { e.stopPropagation(); void attempt(() => fromWord(word)); } if (f) { e.stopPropagation(); void attempt(async () => importer.show({ name: f.name, text: decodeLoosely(new Uint8Array(await f.arrayBuffer())), place: null, path: f.name })); }
+});
 // --- pictures ---
 const library = new Library(() => view.focus());
+const diagrams = new DiagramLibrary(() => view.focus()), planner = new PlanView(() => view.focus());
+/** Changes made from a screen of its own, as one step that can be undone. */
+const arrange = (changes: Change[], whole = true) => view.dispatch({ changes, filter: whole, userEvent: "arrange" });
+/** Diagrams are drawn by themselves once the person has asked for it in this paper. */
+const drawsKey = () => `draws:${paper.place ? idOf(paper.place, paper.root) : ""}`;
+let headOf: { doc: unknown; head: string } = { doc: null, head: "" };
+setEasel(() => {
+  const { doc } = view.state.field(model), text = view.state.doc.toString();
+  if (headOf.doc !== doc) headOf = { doc, head: prelude(text, doc) };
+  return { press: paper.place?.press ?? null, root: paper.root, engine: engineOf(headOf.head), head: headOf.head, may: !!localStorage.getItem(drawsKey()), allow: () => { try { localStorage.setItem(drawsKey(), "1"); } catch { /* private window */ } } };
+});
+/** Where the diagrams are kept, or will be: a name no other file has. */
+function diagramPath(): string {
+  const { doc } = view.state.field(model), base = baseOf();
+  if (doc.library) return doc.library.path;
+  const taken = new Set([...inPaper(), ...paper.parts.keys(), ...paper.loose, ...paper.gone.keys()].map((p) => p.toLowerCase()));
+  return base + ["diagrams.tex", "tikz-diagrams.tex", "paper-diagrams.tex"].find((p) => !taken.has((base + p).toLowerCase()))!;
+}
+function diagramShelf(): DiagramShelf {
+  const { doc } = view.state.field(model), text = view.state.doc.toString(), path = diagramPath(), base = baseOf(), arg = path.slice(base.length);
+  const now = () => ({ s: view.state.doc.toString(), d: view.state.field(model).doc }), first = () => !now().d.library;
+  return {
+    text, doc, name: paper.place?.name ?? paper.root, can: !!paper.place && !!doc.bodyFrom, folder: () => void attempt(findFolder), path: arg,
+    goAt: (at) => { touched = true; view.focus(); const o = view.state.field(model).doc.objs.find((x) => x.from === at); view.dispatch({ selection: { anchor: at, head: o?.to ?? at }, effects: EditorView.scrollIntoView(at, { y: "center" }) }); },
+    put: (name) => { writing(); view.focus(); adder.diagram(name); },
+    add: (name, code) => { const { s, d } = now(); arrange(newFile(addDiagram(s, d, name, code, arg), path, arg), !first()); }, change: (name, code) => { const { s, d } = now(); arrange(setCode(s, d, name, code)); },
+    rename: (name, to) => { const { s, d } = now(); arrange(renameDiagram(s, d, name, to)); }, remove: (name) => { const { s, d } = now(); arrange(removeDiagram(s, d, name)); },
+    adopt: (at, name) => { const { s, d } = now(); arrange(newFile(adopt(s, d, at, name, arg), path, arg), !first()); }, undo: () => { undo(view); },
+    allow: () => { if (doc.diagrams.size || strays(text, doc).length || paper.place?.press) { try { localStorage.setItem(drawsKey(), "1"); } catch { /* private window */ } } },
+  };
+}
+/** LaTeX names a file from where the paper is, and the paper's folder can be above that. */
+const newFile = (c: Change[], path: string, arg: string) => (path === arg ? c : c.map((x) => (x.insert.startsWith(`\ue002${arg}\n`) ? { ...x, insert: `\ue002${path}${x.insert.slice(1 + arg.length)}` } : x)));
+
+// --- the plan ---
+function showPlan(at?: number) { planner.show(planDesk, at); }
+function planDesk(): PlanDesk {
+  const { doc } = view.state.field(model), text = view.state.doc.toString();
+  return {
+    text, doc, name: paper.place?.name ?? paper.root, apply: (c) => arrange(c), undo: () => { undo(view); }, go: (at) => goNear(at),
+    write(r) { writing(); const { changes, caret } = startWriting(text, r); touched = true; pinned = null; view.focus(); view.dispatch({ changes, selection: { anchor: caret }, effects: [quietly.of(null), EditorView.scrollIntoView(caret, { y: "center" })], userEvent: "arrange" }); },
+    make,
+  };
+}
+/** Makes something the plan asks for, in the place where it was planned. What was planned becomes its caption. */
+function make(t: Thing) {
+  const n = t.planned!, words = safe(n.text);
+  writing(); goNear(n.close);
+  const put = (src: string, packages: string[] = []) => {
+    const s = view.state.doc.toString(), d = view.state.field(model).doc, now = notesIn(view.state).find((x) => x.kind === "point" && x.tag === n.tag && x.text === n.text) ?? null;
+    if (!now) return;
+    const from = s.lastIndexOf("\n", now.from - 1) + 1, near = /\S/.test(s.slice(s.lastIndexOf("\n", from - 2) + 1, Math.max(0, from - 1))), below = /^\n[ \t]*[^\s%]/.test(s.slice(now.to)), extra = need(s, d, packages);
+    const pre = near && t.sort !== "equation" ? "\n" : "", shift = extra.change && extra.change.from < from ? extra.change.insert.length : 0, at = from + pre.length + shift;
+    view.dispatch({ changes: [...(extra.change ? [extra.change] : []), { from, to: now.to, insert: `${pre}${src}${below ? "\n" : ""}` }], userEvent: "arrange" });
+    if (extra.added.length) say(`Added ${extra.added.join(" and ")} to the document setup`);
+    const o = view.state.field(model).doc.objs.find((x) => x.dFrom <= at && at <= x.dTo && x.kind !== "preamble");
+    if (o) openObj(view, o); else goNear(at + src.indexOf("\n") + 1);
+    view.dispatch({ effects: EditorView.scrollIntoView(at, { y: "center" }) });
+  };
+  const said = (src: string) => src.replace("\\caption{}", () => `\\caption{${words}}`), anchor = () => { const c = view.coordsAtPos(view.state.selection.main.head); return c ? new DOMRect(c.left, c.top, 0, c.bottom - c.top) : null; };
+  if (t.sort === "figure") requestAnimationFrame(() => adder.pickPicture(anchor, "", (name) => put(figure([name], words), ["graphicx"])));
+  else if (t.sort === "diagram") diagrams.show(diagramShelf, { pick: (name) => put(figureOf(name, words)), fresh: !view.state.field(model).doc.diagrams.size && !!paper.place });
+  else if (t.sort === "graph") put(said(blankGraph), ["pgfplots"]); else if (t.sort === "table") put(said(blankTable(4, 3)), ["booktabs"]);
+  else if (t.sort === "equation") put("\\begin{equation}\n  x = y\n\\end{equation}"); else if (t.sort === "quotation") put(`\\begin{quote}\n${words}\n\\end{quote}`); else put("\\begin{verbatim}\n\n\\end{verbatim}");
+}
 const baseOf = () => (paper.root.includes("/") ? paper.root.slice(0, paper.root.lastIndexOf("/") + 1) : "");
 const same = (a: Uint8Array | null, b: Uint8Array | null) => !!a && !!b && a.length === b.length && a.every((x, i) => x === b[i]);
 async function shelf(): Promise<Shelf> {
@@ -830,8 +947,8 @@ function paperMenu() {
     title: title ? richText(title, doc) : document.createTextNode("Untitled paper"), where: paper.place ? `${paper.place.name} / ${paper.root}` : paper.root, state: dirty ? "Not saved yet" : paper.place ? "Saved" : "",
     groups: [
       dirty || !paper.place ? [row("Save", () => void saveFile(), "", "Ctrl S")] : [],
-      [row("PDF preview", () => { if (!pages.open) showPages(); }, trouble ? some(trouble, "problem") : some(pages.count, "page"), "Ctrl Enter"), row("Export", showExport, "PDF, or files for a journal")],
-      [row("Tasks", showTasks, tasks.left() ? `${tasks.left()} to do` : "", "Ctrl Shift L"), row("Structure", showMap, files > 1 ? some(files, "file") : some(heads, "section")), row("Find and replace", () => finder.show(), "", "Ctrl F"), ...(speaking() ? [row("Spelling", proof, some(howMany(view), "word to check", "words to check") || "Nothing to check", "F7")] : []), row("Pictures", () => void library.show(shelf), some(new Set(mentions(text).map((m) => m.name)).size, "picture")), ...(git ? [row("Changes", showChanges, changes, "Ctrl Shift G")] : [])],
+      [row("PDF preview", () => { if (!pages.open) showPages(); }, trouble ? some(trouble, "problem") : some(pages.count, "page"), "Ctrl Enter"), row("Export", () => showExport(), "PDF, Word, Markdown or files for a journal")],
+      [row("Tasks", showTasks, tasks.left() ? `${tasks.left()} to do` : "", "Ctrl Shift L"), row("Plan", () => showPlan()), row("Structure", showMap, files > 1 ? some(files, "file") : some(heads, "section")), row("Find and replace", () => finder.show(), "", "Ctrl F"), ...(speaking() ? [row("Spelling", proof, some(howMany(view), "word to check", "words to check") || "Nothing to check", "F7")] : []), row("Pictures", () => void library.show(shelf), some(new Set(mentions(text).map((m) => m.name)).size, "picture")), ...(git ? [row("Changes", showChanges, changes, "Ctrl Shift G")] : [])],
     ],
     foot: [{ name: "New", hint: "Start a new paper", run: () => starter.show() }, { name: "Open", hint: "Open another paper", run: () => void opening() }, { name: "Settings", run: () => looks.show(document.querySelector<HTMLElement>("#paper")) }],
   }, others().then((list) => list.map((i): Row => { const [folder, root] = i.name.split(" / "); return { name: folder, now: root, run: i.run }; })));
@@ -873,7 +990,7 @@ modeEl.onkeydown = (e) => { const by = { ArrowRight: 1, ArrowDown: 1, ArrowLeft:
 const nextMode = () => change(view, MODES[(MODES.indexOf(modeOf(view.state)) + 1) % 3]);
 // --- the tools in the top line ---
 const tool = (id: string, run: () => void) => { const b = document.querySelector<HTMLElement>(id)!; b.onclick = run; return b; }, tasksEl = tool("#t-tasks", () => { if (tasks.open) tasks.close(); else showTasks(); }), changesEl = tool("#t-changes", showChanges);
-tool("#t-map", showMap); tool("#t-export", showExport);
+tool("#t-plan", () => showPlan()); tool("#t-map", showMap); tool("#t-export", () => showExport());
 /** Reading leaves the notes out, so asking for them goes on to Review. */
 function showTasks() { if (modeOf(view.state) === "view") change(view, "review"); queueMicrotask(() => tasks.show()); }
 /** The numbers beside Tasks and Changes. */
@@ -921,4 +1038,4 @@ async function start() {
   await load("pendulum.tex", new TextEncoder().encode(sample.replaceAll("\r\n", "\n")), null);
 }
 void start();
-if (import.meta.env.DEV) Object.assign(window, { view, model, adder, finder, tasks, review, pages, openPlace: async (place: Place, root: string) => load(root, (await place.read(root))!, place) });
+if (import.meta.env.DEV) Object.assign(window, { view, model, planner, diagrams, importer, fromWord, back, adder, finder, tasks, review, pages, openPlace: async (place: Place, root: string) => load(root, (await place.read(root))!, place) });

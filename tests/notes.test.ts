@@ -148,7 +148,7 @@ it("gathers what is left before submitting", () => {
   const s = wrap("Our previous work was good.\n% TODO: finish\n\n\\todo{shown}\n\nSee \\ref{fig:none}.\n\n\\section*{Acknowledgements}\nThanks.", "\\title{T}\\author{Ana Reyes}\n"), d = parse(s);
   const run = (limit: number, blind: boolean) => new Map(checks({ text: s, doc: d, notes: readNotes(s, d), flags: flagsIn("", parse(""), []), issues: survey(s, d, "main.tex", []).issues, rules: { limit, blind }, words: 120, slips: 0, problems: null, press: false, pictures: ["a.png"], missing: [] }).map((c) => [c.name, c]));
   const c = run(100, true);
-  expect(c.get("Tasks")).toMatchObject({ state: "fix", say: "1 task not done" });
+  expect(c.get("Tasks")).toMatchObject({ state: "look", say: "1 task not done" });
   expect(c.get("Comments that print")?.state).toBe("fix");
   expect(c.get("Citations and cross-references")?.state).toBe("fix");
   expect(c.get("Length")?.say).toBe("20 words over the limit");

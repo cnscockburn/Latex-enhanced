@@ -53,7 +53,7 @@ export class Tasks {
   }
   private get text() { return this.view.state.doc.toString(); }
   private get doc() { return this.view.state.field(model).doc; }
-  private get notes() { return notesIn(this.view.state); }
+  private get notes() { return notesIn(this.view.state).filter((n) => n.kind !== "point"); }
   /** Tasks and edits still to deal with. */
   left() { return this.notes.filter((n) => (n.kind === "todo" && !n.done) || n.kind === "edit").length; }
 

@@ -1,5 +1,6 @@
 /** Works out what is left to do before a paper is sent. Pure: it is told what it can't see for itself. */
 import { cleanDoi } from "./crossref";
+import { drawsOf, lostDiagrams } from "./diagrams";
 import type { Flag } from "./flags";
 import { mentions, stemOf } from "./pictures";
 import type { Note } from "./notes";
@@ -36,8 +37,8 @@ export function checks(f: Facts): Check[] {
   const { doc: d, text } = f, out: Check[] = [], open = f.notes.filter((n) => (n.kind === "todo" && !n.done && !n.command)), edits = f.notes.filter((n) => n.kind === "edit"), printed = f.notes.filter((n) => n.command && n.kind === "todo"), kept = f.notes.filter((n) => !n.command && (n.kind === "note" || n.kind === "aim" || n.done));
   const note = (n: Note): Point => ({ say: n.text || (n.now ? `Change to “${plain(n.now).slice(0, 60)}”` : n.quote ? `Delete “${plain(n.quote).slice(0, 60)}”` : n.label), at: n.from });
   const put = (name: string, state: Check["state"], say: string, points: Point[] = []) => out.push({ name, state, say, points });
-  put("Tasks", open.length ? "fix" : "ok", open.length ? `${many(open.length, "task")} not done` : "All done", open.map(note));
-  put("Suggested edits", edits.length ? "fix" : "ok", edits.length ? `${many(edits.length, "edit")} not accepted or rejected` : "None left", edits.map(note));
+  put("Tasks", open.length ? "look" : "ok", open.length ? `${many(open.length, "task")} not done` : "All done", open.map(note));
+  put("Suggested edits", edits.length ? "look" : "ok", edits.length ? `${many(edits.length, "edit")} not accepted or rejected` : "None left", edits.map(note));
   if (printed.length) put("Comments that print", "fix", `${many(printed.length, "comment")} would show in the PDF`, printed.map(note));
   const gaps = f.flags.filter((x) => x.rule === "gap" || x.rule === "twice").length;
   put("Editing flags", gaps ? "fix" : f.flags.length ? "look" : "ok", f.flags.length ? many(f.flags.length, "flag") : "None left", f.flags.length ? [{ say: "Go through them", go: "flags" }] : []);
@@ -53,6 +54,9 @@ export function checks(f: Facts): Check[] {
   const cited = d.cited.flatMap((k) => { const b = d.bib.get(k); return b?.entry ? [{ e: b.entry, k }] : []; }), no = cited.filter(({ e }) => HAS_DOI.test(e.type) && !cleanDoi(e.fields.doi) && !e.fields.eprint && !/arxiv/i.test(`${e.fields.journal} ${e.fields.howpublished}`));
   if (cited.length) put("DOIs", no.length ? "look" : "ok", no.length ? `${many(no.length, "article has", "articles have")} no DOI` : "Every cited article has one", no.map(({ e, k }) => ({ say: plain(e.fields.title ?? k), go: "refs" })));
   if (f.slips !== null) put("Spelling", f.slips ? "look" : "ok", f.slips ? `${many(f.slips, "word")} to check` : "Nothing to check", f.slips ? [{ say: "Go through them", go: "spelling" }] : []);
+  // LaTeX prints nothing for a diagram it can't find, and doesn't mention it.
+  const lost = lostDiagrams(text, d);
+  if (d.diagrams.size || lost.length) put("Diagrams", lost.length ? "fix" : "ok", lost.length ? `${many(lost.length, "diagram is", "diagrams are")} missing` : "All found", lost.map((n) => ({ say: `${n} isn’t in ${d.library?.path ?? "the paper"}`, at: drawsOf(text, d, n)[0]?.from })));
   if (f.pictures) {
     const used = new Set(mentions(text).map((m) => stemOf(m.name).toLowerCase())), idle = f.pictures.filter((p) => { const s = stemOf(p).toLowerCase(); return ![...used].some((u) => s === u || s.endsWith(`/${u}`)); });
     put("Pictures", f.missing.length ? "fix" : "ok", f.missing.length ? `${many(f.missing.length, "picture is", "pictures are")} missing` : idle.length ? `${many(idle.length, "picture")} in the folder not used, and not sent` : "All found", [...f.missing.map((p): Point => ({ say: `${p} isn’t in the folder`, go: "pictures" })), ...idle.map((p): Point => ({ say: p, go: "pictures", quiet: true }))]);

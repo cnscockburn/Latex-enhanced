@@ -9,15 +9,19 @@
  *     %   - in order to
  *     %   + to
  *
+ *     % POINT: Period barely changes for small swings.
+ *     % POINT [figure]: Period against angle
+ *
  * They sit straight under the paragraph they are about. `|` quotes the words a note is on, `-` and `+`
  * are the words before and after an edit, `>` is a reply, and [x] marks a task as done.
+ * A point is what a paragraph says, and one with nothing written above it is still to be written. With a kind, it is something still to be made.
  * This reads and writes that, and reads what other packages use. It is pure: every change is given back, not made.
  */
 import { runs, WORD } from "./diff";
 import { closeBrace, regionAt, type Doc, type Span, type Wrap } from "./parse";
 import type { Change } from "./plot";
 
-export type Kind = "note" | "todo" | "aim" | "edit";
+export type Kind = "note" | "todo" | "aim" | "edit" | "point";
 export interface Reply { by: string; text: string }
 /** Shaped like a Wrap: `open` to `close` is what it says, and `to` is the end of the lines under it. */
 export interface Note extends Wrap {
@@ -34,9 +38,9 @@ export interface Note extends Wrap {
 }
 export const TAGS: [tag: string, name: string, what: string][] = [["", "To do", "Anything else"], ["source", "Find a source", "Find a reference"], ["check", "Check a fact", "Confirm a fact or number"], ["expand", "Write more", "Write more here"], ["reword", "Reword", "Say it better"], ["ask", "Ask someone", "A question for someone"]];
 export const tagName = (t: string) => TAGS.find(([k]) => k === t)?.[1] ?? t[0].toUpperCase() + t.slice(1);
-const NAMES: Record<Kind, string> = { note: "Note", todo: "To do", aim: "Aim", edit: "Suggested edit" };
+const NAMES: Record<Kind, string> = { note: "Note", todo: "To do", aim: "Aim", edit: "Suggested edit", point: "Point" };
 
-const HEAD = /^(%+[ \t]*)(?:(NOTE|AIM|EDIT|TODO|FIXME|XXX|Todo|todo)(?:\(([^)\n]*)\))?((?:[ \t]*\[[^\]\n]*\])*)[ \t]*:|(TODO|FIXME|XXX)(?![\w:(]))[ \t]?/;
+const HEAD = /^(%+[ \t]*)(?:(NOTE|AIM|POINT|EDIT|TODO|FIXME|XXX|Todo|todo)(?:\(([^)\n]*)\))?((?:[ \t]*\[[^\]\n]*\])*)[ \t]*:|(TODO|FIXME|XXX)(?![\w:(]))[ \t]?/;
 const UNDER = /^[ \t]*%+[ \t]{2,}([|>+-])(?:\(([^)\n]*)\))?(?:[ \t](.*)|[ \t]*)$/;
 const MARKS = /[\ue000-\ue003]/, ALL_MARKS = /[\ue000-\ue003]/g;
 const flat = (t: string) => t.replace(ALL_MARKS, "").replace(/\s+/g, " ").trim();
@@ -46,7 +50,7 @@ const lineStart = (s: string, i: number) => s.lastIndexOf("\n", i - 1) + 1, line
 function head(c: string) {
   const m = HEAD.exec(c);
   if (!m) return null;
-  const word = m[2] ?? m[5], marks = [...(m[4] ?? "").matchAll(/\[([^\]]*)\]/g)].map((x) => x[1].trim()), kind: Kind = word === "NOTE" ? "note" : word === "AIM" ? "aim" : word === "EDIT" ? "edit" : "todo";
+  const word = m[2] ?? m[5], marks = [...(m[4] ?? "").matchAll(/\[([^\]]*)\]/g)].map((x) => x[1].trim()), kind: Kind = word === "NOTE" ? "note" : word === "AIM" ? "aim" : word === "POINT" ? "point" : word === "EDIT" ? "edit" : "todo";
   return { size: m[0].length, lead: m[1], word, kind, by: (m[3] ?? "").trim(), done: marks.some((x) => /^x$/i.test(x)), tag: marks.find((x) => x && !/^x$/i.test(x))?.toLowerCase() ?? "" };
 }
 function writeHead(lead: string, word: string, n: Pick<Note, "by" | "done" | "tag">) { return `${lead}${word}${n.by ? `(${n.by})` : ""}${n.done ? " [x]" : ""}${n.tag ? ` [${n.tag}]` : ""}: `; }
@@ -76,9 +80,20 @@ function locate(s: string, d: Doc, words: string, at: number): Span | null {
   return close ?? (flat(words).length >= 12 ? places(s, words, d.regions[regionAt(d, at)].from, near.from).at(-1) ?? null : null);
 }
 
+/** Whether there are words straight above a point, so that it is about a paragraph and not waiting for one. */
+function written(s: string, d: Doc, n: Note): boolean {
+  for (let a = lineStart(s, n.from); a > d.bodyFrom; ) {
+    const e = a - 1, l = s.slice((a = lineStart(s, e)), e);
+    if (!l.trim() || MARKS.test(l) || /^\s*\\(begin\{(?!document)|part\b|chapter\b|(sub)*section\b|input\b|include\b|maketitle\b)/.test(l)) return false;
+    if (!/^\s*(%|\\label\{[^}]*\}\s*$|\\end\{(figure|table|wrapfigure)\*?\})/.test(l)) return a >= d.bodyFrom;
+    const f = /^\s*\\end\{(\w+\*?)\}/.exec(l);
+    if (f) { const b = s.lastIndexOf(`\\begin{${f[1]}}`, a); if (b < d.bodyFrom) return false; a = lineStart(s, b); }
+  }
+  return false;
+}
 /** The paragraph beside which a note shows its flag. Null if there is only something drawn whole, or nothing, above it. */
 function hostOf(s: string, d: Doc, n: Note): number | null {
-  if (n.kind === "aim" || n.inside || n.command || n.from < d.bodyFrom) return null;
+  if (n.kind === "aim" || n.kind === "point" || n.inside || n.command || n.from < d.bodyFrom) return null;
   const drawn = (x: number) => d.objs.some((o) => o.block && o.dFrom <= x && x <= o.dTo) || d.hides.some((h) => h.block && h.from <= x && x <= h.to), up = (a: number) => lineStart(s, a - 1), remark = (a: number) => /^\s*%/.test(s.slice(a, lineEnd(s, a)));
   const top = above(s, n.from, d.bodyFrom).from;
   let a = lineStart(s, n.from);
@@ -100,7 +115,7 @@ export function readNotes(s: string, d: Doc): Note[] {
     const end = lineEnd(s, from), h = head(s.slice(from, end));
     if (!h) return;
     const own = !s.slice(lineStart(s, from), from).trim();
-    const n: Note = { from, open: from + h.size, close: end, to: end, style: "plain", region: regionAt(d, from), kind: h.kind, label: h.kind === "todo" ? tagName(h.tag) : NAMES[h.kind], tag: h.tag, done: h.done, by: h.by, text: s.slice(from + h.size, end).trim(), quote: null, now: null, replies: [], on: null, own, inside, command: false, host: null, fold: null };
+    const n: Note = { from, open: from + h.size, close: end, to: end, style: "plain", region: regionAt(d, from), kind: h.kind, label: h.kind === "todo" ? tagName(h.tag) : h.kind === "point" && h.tag ? `Planned ${h.tag}` : NAMES[h.kind], tag: h.tag, done: h.done, by: h.by, text: s.slice(from + h.size, end).trim(), quote: null, now: null, replies: [], on: null, own, inside, command: false, host: null, fold: null };
     let was: string | null = null;
     if (own) for (let p = end + 1; p < s.length; ) {
       const e = lineEnd(s, p), m = UNDER.exec(s.slice(p, e));
@@ -112,7 +127,7 @@ export function readNotes(s: string, d: Doc): Note[] {
     if (n.kind === "edit") { n.quote = was; if (was !== null) n.now ??= ""; }
     if (n.quote && !inside && from >= d.bodyFrom) n.on = locate(s, d, n.quote, from);
     n.host = hostOf(s, d, n);
-    if (n.host !== null || drawnIn(n)) n.fold = own ? (lineStart(s, from) || null) && lineStart(s, from) - 1 : from - /[ \t]*$/.exec(s.slice(lineStart(s, from), from))![0].length;
+    if (n.host !== null || drawnIn(n) || (n.kind === "point" && own && !inside && !n.tag && from >= d.bodyFrom && written(s, d, n))) n.fold = own ? (lineStart(s, from) || null) && lineStart(s, from) - 1 : from - /[ \t]*$/.exec(s.slice(lineStart(s, from), from))![0].length;
     if (n.fold === null) n.host = null;
     out.push(n);
   };
@@ -219,7 +234,7 @@ export function addNote(s: string, d: Doc, at: number, f: Fresh): { change: Chan
   let end = o ? lineEnd(s, o.to) : foot;
   if (o) while (end < d.bodyTo) { const e = lineEnd(s, end + 1); if (e <= end || !/^\s*%/.test(s.slice(end + 1, e))) break; end = e; }
   end = Math.max(Math.min(end, d.bodyTo), d.bodyFrom);
-  const lead = writeHead("% ", { note: "NOTE", todo: "TODO", aim: "AIM", edit: "EDIT" }[f.kind], { by: tidyBy(f.by ?? ""), done: false, tag: tidyTag(f.tag ?? "") });
+  const lead = writeHead("% ", { note: "NOTE", todo: "TODO", aim: "AIM", edit: "EDIT", point: "POINT" }[f.kind], { by: tidyBy(f.by ?? ""), done: false, tag: tidyTag(f.tag ?? "") });
   const was = on ? flat(s.slice(on.from, on.to)) : "", under = !on ? "" : f.kind === "edit" ? `\n%   - ${was}\n%   + ${flat(s.slice(on.from, f.on!.from) + (f.now ?? "") + s.slice(f.on!.to, on.to))}`.trimEnd() : `\n%   | ${was}`;
   const blank = !s.slice(lineStart(s, end), end).trim(), from = blank ? lineStart(s, end) : end, pre = blank ? "" : "\n";
   return { change: { from, to: end, insert: `${pre}${lead}${flat(f.text)}${under}` }, caret: from + pre.length + lead.length + flat(f.text).length };

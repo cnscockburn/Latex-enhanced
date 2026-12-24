@@ -157,7 +157,7 @@ export class Versions {
     return el("label", "v-with", el("span", "", "Compared with"), s);
   }
   private naming(v: Version) {
-    this.form("Name this version", "A named version is a milestone: easy to find and compare. Others see it once you send your changes.", [["Name", "text", ""]], "Save name", async ([name]) => { await this.x.git.mark(v.id, name); this.lit = v.id; return `Named “${name}”.`; }, "Submitted to journal");
+    this.form("Name this version", "A version with a name is a milestone. Others see it once you send your changes.", [["Name", "text", ""]], "Save name", async ([name]) => { await this.x.git.mark(v.id, name); this.lit = v.id; return `Named “${name}”.`; }, "Submitted to journal");
     this.lit = v.id;
   }
   private async draw() {

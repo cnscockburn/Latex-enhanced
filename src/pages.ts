@@ -10,6 +10,7 @@ export interface Made { pdf: boolean; log: string; miktex: boolean; seconds: num
 /** LaTeX, as this computer has it. */
 export interface Press {
   make(root: string, engine: string, get: boolean): Promise<Made>; stop(): void;
+  /** Draws diagrams, one to a page, from a document made for them. */ draw?(root: string, engine: string, source: string, get: boolean): Promise<{ log: string; pdf: Uint8Array<ArrayBuffer> | null }>;
   /** Asks the person, in a window of the app's own, whether this folder may run programs. */ trust(): Promise<boolean>;
   read(root: string, what: "pdf" | "synctex.gz" | "bbl"): Promise<Uint8Array<ArrayBuffer> | null>;
   /** Asks where, and gives the path it was saved to. */ save(root: string, name: string): Promise<string | null>;
@@ -147,7 +148,7 @@ export class Pages {
   private none() {
     this.dom.classList.add("none-here"); this.news.textContent = ""; this.problems = []; this.count = 0; this.leaves = [];
     const link = (t: string, to: string) => { const a = el("a", "act", t); a.href = to; a.target = "_blank"; a.rel = "noreferrer"; return a; };
-    this.roll.replaceChildren(el("div", "pg-none", el("h2", "", "LaTeX isn’t on this computer yet"), el("p", "", "It is the free program that turns your paper into a PDF. Install it once, then come back here. You can write without it."), el("p", "", link("Get MiKTeX", "https://miktex.org/download"), " A small download that installs packages as papers need them."), el("p", "", link("Get TeX Live", "https://tug.org/texlive/windows.html"), " A large download that includes every package."), button("act r-go", () => { this.dom.classList.remove("none-here"); this.roll.replaceChildren(el("div", "leaf-pg blank")); void this.make(); }, "Check again")));
+    this.roll.replaceChildren(el("div", "pg-none", el("h2", "", "LaTeX isn’t on this computer yet"), el("p", "", "It is the free program that turns your paper into a PDF. Install it once, then come back here."), el("p", "", link("Get MiKTeX", "https://miktex.org/download"), " A small download that installs packages as papers need them."), el("p", "", link("Get TeX Live", "https://tug.org/texlive/windows.html"), " A large download that includes every package."), button("act r-go", () => { this.dom.classList.remove("none-here"); this.roll.replaceChildren(el("div", "leaf-pg blank")); void this.make(); }, "Check again")));
   }
   /** Shows the list of problems, if there are any. */
   list_() { if (this.trouble) this.unfold(true); }

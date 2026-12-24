@@ -4,6 +4,7 @@
  * It never changes the text. Anything it does not recognise is reported as
  * `code`, so the editor can show it as written instead of hiding it.
  */
+import { isLibrary, readDiagrams, type Diagram } from "./diagrams";
 import { readBib, shortNames, sortKey, yearOf, type Entry } from "./bib";
 
 /**
@@ -32,7 +33,7 @@ export interface Obj extends Span {
   keys?: string[];
 }
 
-export type WrapStyle = "em" | "bf" | "tt" | "sc" | "ul" | "sup" | "sub" | "link" | "url" | "plain" | "h1" | "h2" | "h3" | "h4";
+export type WrapStyle = "em" | "bf" | "tt" | "sc" | "ul" | "so" | "sup" | "sub" | "link" | "url" | "plain" | "h1" | "h2" | "h3" | "h4";
 
 /** Text you type directly, whose surrounding command is hidden. */
 export interface Wrap extends Span {
@@ -95,6 +96,9 @@ export interface Doc {
   files: FileSpan[];
   /** Files kept after the end of the document: bibliographies and preamble inputs. */
   tails: FileSpan[];
+  /** The file of diagrams, if the paper has one, and what is in it. */
+  library: FileSpan | null;
+  diagrams: Map<string, Diagram>;
   graphics: string[];
   roman: boolean;
   fields: Map<string, Span>;
@@ -109,7 +113,7 @@ export interface Hole extends Span { kind: ObjKind }
 const MATH_ENV = /^(equation|align|gather|multline|eqnarray|displaymath|math|flalign|alignat)\*?$/;
 const HEADS: Record<string, number> = { chapter: 1, section: 1, subsection: 2, subsubsection: 3, paragraph: 4 };
 const STYLES: Record<string, WrapStyle> = { emph: "em", textit: "em", textbf: "bf", texttt: "tt", textsc: "sc", underline: "ul" };
-Object.assign(STYLES, { textsl: "em", uline: "ul", textsuperscript: "sup", textsubscript: "sub", textsf: "plain", textrm: "plain", textnormal: "plain", textup: "plain", textmd: "plain", text: "plain", mbox: "plain", num: "plain" });
+Object.assign(STYLES, { textsl: "em", uline: "ul", sout: "so", textsuperscript: "sup", textsubscript: "sub", textsf: "plain", textrm: "plain", textnormal: "plain", textup: "plain", textmd: "plain", text: "plain", mbox: "plain", num: "plain" });
 const ACCENTS: Record<string, string> = { "'": "\u0301", "`": "\u0300", "^": "\u0302", '"': "\u0308", "~": "\u0303", "=": "\u0304", ".": "\u0307", c: "\u0327", v: "\u030c", H: "\u030b", u: "\u0306", k: "\u0328", r: "\u030a", d: "\u0323", b: "\u0331" };
 /** Set-up and spacing: nothing to read, so nothing is shown. The number is how many arguments follow. */
 const SILENT: Record<string, number> = {
@@ -197,7 +201,7 @@ export function parse(s: string, hole?: Hole, base?: Doc): Doc {
   const d: Doc = {
     objs: [], wraps: [], hides: [], code: [], comments: [], joins: [], gaps: [], lines: [],
     regions: [{ from: 0, to: s.length, title: "", level: 0, num: "", mark: "", path: [0] }],
-    labels: new Map(), names: new Map(), bib: new Map(), cited: [], numeric: false, textual: false, defs: base?.defs ?? new Map(), files: [], tails: [], graphics: [], roman: false,
+    labels: new Map(), names: new Map(), bib: new Map(), cited: [], numeric: false, textual: false, defs: base?.defs ?? new Map(), files: [], tails: [], library: base?.library ?? null, diagrams: base?.diagrams ?? new Map(), graphics: [], roman: false,
     fields: new Map(), macros: base?.macros ?? "", bodyFrom: 0, bodyTo: s.length,
   };
   const tailAt = s.indexOf(TAIL), mainEnd = tailAt < 0 ? s.length : tailAt;
@@ -451,6 +455,10 @@ export function parse(s: string, hole?: Hole, base?: Doc): Doc {
         return e;
       }
     }
+    if (name === "hyperref" && s[at] === "[") {
+      const b = closeBrace(s, at, end, "[", "]"), e = b > 0 ? closeBrace(s, b, end) : -1;
+      if (e > 0) { d.wraps.push({ from: i, open: b + 1, close: e - 1, to: e, style: "plain", region }); text(b + 1, e - 1, list); return e; }
+    }
     if ((name === "textcolor" || name === "IEEEPARstart" || name === "texorpdfstring") && s[at] === "{") {
       const b = closeBrace(s, at, end), e = b > 0 ? closeBrace(s, b, end) : -1;
       if (e > 0) {
@@ -466,6 +474,10 @@ export function parse(s: string, hole?: Hole, base?: Doc): Doc {
     if (name === "verb") {
       const e = s.indexOf(s[at], at + 1);
       if (e > 0 && e < lineEnd(i)) { d.code.push({ from: i, to: e + 1 }); return e + 1; }
+    }
+    if (name === "diagram" && d.library) {
+      const b = closeBrace(s, at, end);
+      if (b > 0) { obj("figure", i, b, true); return b; }
     }
     if (name === "includegraphics") {
       let j = at;
@@ -601,7 +613,11 @@ export function parse(s: string, hole?: Hole, base?: Doc): Doc {
     }
     readDefs(head, 0, d);
     let setup = head;
-    for (const t of d.tails) if (!/\.bib$/i.test(t.path)) { const x = s.slice(t.open, t.close); readDefs(x, t.open, d); setup += x; }
+    for (const t of d.tails) if (!/\.bib$/i.test(t.path)) {
+      let x = s.slice(t.open, t.close);
+      if (!d.library && isLibrary(x)) { d.library = t; d.diagrams = readDiagrams(x, t.open); x = x.slice(0, Math.min(x.length, ...[...d.diagrams.values()].map((g) => g.from - t.open))).replace(/^\\providecommand\{\\(if)?diagram.*$/gm, (l) => " ".repeat(l.length)); }
+      readDefs(x, t.open, d); setup += x;
+    }
     setup = setup.replace(/(?<!\\)%.*/g, "");
     const body = s.slice(d.bodyFrom, d.bodyTo);
     d.roman = /\\documentclass[^{]*\{IEEEtran\}/.test(setup);
@@ -668,7 +684,7 @@ export function parse(s: string, hole?: Hole, base?: Doc): Doc {
     // The one empty line of a new quotation or theorem is there to be written on.
     if (run.length === 1 && /^\s*\\begin\{(?!document)/.test(s.slice(lineStart(run[0] - 1), run[0])) && /^\s*\\end\{(?!document)/.test(s.slice(p, lineEnd(p)))) continue;
     // In a run of blank lines the first and last are spacing; any between are empty paragraphs.
-    run.forEach((g, i) => { if (i === 0 || (i === run.length - 1 && p < d.bodyTo)) d.gaps.push(g); });
+    run.forEach((g, i) => { if (i === 0 || (i === run.length - 1 && p < d.bodyTo && !/^[ \t]*%+[ \t]*POINT\b[^\n[]*:/.test(s.slice(p, lineEnd(p))))) d.gaps.push(g); });
   }
   // Space on both sides of something hidden would add up: keep the first.
   const gaps = new Set(d.gaps), shut = new Map(d.hides.filter((h) => h.block && !h.text).map((h) => [h.from, h]));

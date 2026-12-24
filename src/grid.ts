@@ -160,3 +160,54 @@ export function blankTable(rows: number, cols: number): string {
   const line = `    ${Array(cols).fill("").join(" & ")} \\\\`;
   return `\\begin{table}\n  \\centering\n  \\caption{}\n  \\begin{tabular}{${"l".repeat(cols)}}\n    \\toprule\n${line}\n    \\midrule\n${Array(Math.max(1, rows - 1)).fill(line).join("\n")}\n    \\bottomrule\n  \\end{tabular}\n\\end{table}`;
 }
+
+/** Any table, for showing: merged cells too. `head` marks the rows above the first rule. */
+export interface Table { rows: { head: boolean; /** A rule above it, other than the first. */ rule: boolean; cells: (Span & { wide: number; tall: number; al: "l" | "c" | "r" })[] }[] }
+export function readTable(src: string): Table | null {
+  const m = /\\begin\{(tabular[*x]?|longtable)\}/.exec(src);
+  if (!m) return null;
+  const e = src.indexOf(`\\end{${m[1]}}`, m.index);
+  let i = m.index + m[0].length;
+  if (src[i] === "[") i = closeBrace(src, i, src.length, "[", "]");
+  if (/[*x]$/.test(m[1])) i = closeBrace(src, i);
+  const b = closeBrace(src, i);
+  if (e < 0 || b < 0 || b > e) return null;
+  const cols = src.slice(i + 1, b - 1).replace(/\*\{(\d+)\}\{([^{}]*)\}/g, (_, n, c) => c.repeat(Number(n))).replace(/S(\[[^\]]*\])?/g, "r").replace(/[@!><]\{[^}]*\}/g, "").replace(/[pmb]\{[^}]*\}|X/g, "l").replace(/[^lcr]/g, "");
+  // Comments are blanked, so that every place stays where it is.
+  const s = src.slice(0, e).replace(/(?<!\\)%.*/g, (x) => " ".repeat(x.length)), rows: Table["rows"] = [];
+  const RULES = /^(?:\s+|\[[^\]]*\]|\\(?:toprule|midrule|bottomrule|hline|addlinespace|centering|endhead|endfoot|endfirsthead|endlastfoot)\b(?:\[[^\]]*\])?|\\(?:cmidrule|cline)(?:\([^)]*\))?\{[^}]*\}|\\label\{[^}]*\}|\\caption\*?(?:\[[^\]]*\])?\{(?:[^{}]|\{[^{}]*\})*\}(?:\\label\{[^}]*\})?)+/;
+  const split = (a: number, z: number, sep: string): Span[] => {
+    const out: Span[] = [];
+    let deep = 0;
+    for (let j = a; j < z; j++) {
+      if (!deep && s.startsWith(sep, j)) { out.push({ from: a, to: j }); j += sep.length - 1; a = j + 1; }
+      else if (s[j] === "\\") j++; else if (s[j] === "{") deep++; else if (s[j] === "}") deep--;
+    }
+    return [...out, { from: a, to: z }];
+  };
+  let headed = false;
+  for (const r of split(b, e, "\\\\")) {
+    const lead = RULES.exec(s.slice(r.from, r.to))?.[0] ?? "", rule = /\\(midrule|hline)\b/.test(lead);
+    if (rule && rows.length && !headed) { headed = true; for (const x of rows) x.head = true; }
+    const from = r.from + lead.length;
+    if (!s.slice(from, r.to).trim()) continue;
+    const cells: Table["rows"][number]["cells"] = [];
+    let c = 0;
+    for (const x of split(from, r.to, "&")) {
+      let a = x.from, z = x.to, wide = 1, tall = 1, al = cols[c] ?? "l";
+      for (let k = 0; k < 2; k++) {
+        const t = s.slice(a, z), mc = /^\s*\\multicolumn\{(\d+)\}\{((?:[^{}]|\{[^{}]*\})*)\}\s*(?=\{)/.exec(t), mr = /^\s*\\multirow(?:\[[^\]]*\])?\{(-?\d+)\}(?:\[[^\]]*\])?\{[^}]*\}(?:\[[^\]]*\])?\s*(?=\{)/.exec(t), w = mc ?? mr;
+        if (!w) break;
+        if (mc) { wide = Number(mc[1]); al = mc[2].replace(/[@!><]\{[^}]*\}/g, "").replace(/[^lcr]/g, "")[0] ?? "l"; } else tall = Math.max(1, Number(mr![1]));
+        const close = closeBrace(s, a + w[0].length, z);
+        if (close < 0) break;
+        a += w[0].length + 1; z = close - 1;
+      }
+      const t = s.slice(a, z), n = t.search(/\S/);
+      cells.push({ from: n < 0 ? a : a + n, to: n < 0 ? a : a + t.trimEnd().length, wide, tall, al: al as "l" });
+      c += wide;
+    }
+    rows.push({ head: false, rule: rule && rows.length > 0, cells });
+  }
+  return rows.length ? { rows } : null;
+}

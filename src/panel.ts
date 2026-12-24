@@ -9,7 +9,7 @@ import { CiteForm, ItemForm, itemSpan, readCite } from "./citeform";
 import { RefCard } from "./refcard";
 import { el, math, richText, statusOf } from "./render";
 import { need } from "./elements";
-import { GraphForm, MathForm, NoteForm, PictureForm, readPicture, RefForm, shell, type Form } from "./forms";
+import { DiagramForm, GraphForm, MathForm, NoteForm, PictureForm, readDiagram, readPicture, RefForm, shell, type Form } from "./forms";
 import { TableForm } from "./tableform";
 import { readGrid } from "./grid";
 import { tokens, type Host } from "./piece";
@@ -19,6 +19,7 @@ import { readPlot, type Change } from "./plot";
 export interface Desk {
   picture(from: HTMLElement, now: string, done: (name: string) => void): void;
   works(from: HTMLElement, now: string[], done: (keys: string[], bib: Change[]) => void): void;
+  diagram(now: string, done: ((name: string) => void) | null): void;
   added(packages: string[]): void;
 }
 
@@ -165,7 +166,7 @@ export class Panel {
       case "math": case "display": return !!shell(src);
       case "note": return /^\\footnote\{/.test(src);
       case "table": return !!readGrid(src);
-      case "figure": return !!readPlot(src) || !!readPicture(src) || !!readPics(src);
+      case "figure": return !!readPlot(src) || !!readPicture(src) || !!readPics(src) || !!readDiagram(src);
       case "ref": return !/\{[^}]*,[^}]*\}\s*$/.test(src);
       default: return false;
     }
@@ -187,12 +188,12 @@ export class Panel {
       },
       undo: () => undo(this.main), redo: () => redo(this.main), done: () => closePanel(this.main),
     };
-    const shop = { text, picture: this.desk.picture }, src = host.src();
+    const shop = { text, picture: this.desk.picture, diagram: this.desk.diagram }, src = host.src();
     switch (s.kind) {
       case "math": case "display": return new MathForm(host, s.kind === "display");
       case "note": return new NoteForm(host);
       case "table": return new TableForm(host, shop);
-      case "figure": return readPlot(src) ? new GraphForm(host) : new PictureForm(host, shop);
+      case "figure": return readPlot(src) ? new GraphForm(host) : readDiagram(src) ? new DiagramForm(host, shop) : new PictureForm(host, shop);
       case "ref": return new RefForm(host, shop, (t) => {
         const at = session().from, now = host.src(), k = now.lastIndexOf("{") + 1, label = t.label ?? t.fresh!.label;
         this.apply([...(t.fresh ? [{ from: t.fresh.at, to: t.fresh.at, insert: `\\label{${label}}` }] : []), { from: at + k, to: at + now.lastIndexOf("}"), insert: label }], "input");

@@ -17,7 +17,7 @@ export class Starter {
   /** The folder new papers go in, once one has been chosen. */ private home: string | null = null;
   private keep = el("div", "s-keep"); private go_ = button("act r-go", () => void this.go());
   /** `make` gives a sentence if it couldn't, or null if the person thought better of it. */
-  constructor(private back: () => void, private make: (files: Map<string, string>, folder: string) => Promise<string | true | null>, private folders: () => boolean) {
+  constructor(private back: () => void, private make: (files: Map<string, string>, folder: string) => Promise<string | true | null>, private folders: () => boolean, private open: () => void) {
     document.body.append(this.box);
     this.box.setAttribute("aria-label", "Start a new paper"); this.said.setAttribute("role", "status");
     this.title.type = this.author.type = "text"; this.example.type = "checkbox"; this.example.checked = false;
@@ -32,7 +32,7 @@ export class Starter {
     const list = templates.filter((t) => this.folders() || t.files.length === 1), groups = [...new Set(list.map((t) => t.group))];
     if (!list.includes(this.on)) this.on = list[0];
     this.wall.replaceChildren(...groups.flatMap((g) => [el("h3", "", g), el("div", "shelf", ...list.filter((t) => t.group === g).map((t) => this.page(t)))]));
-    this.box.replaceChildren(el("div", "map-in", el("header", "", el("div", "", el("h2", "", "Start a new paper"), el("p", "", "The finished pages, shown with example text.")), el("div", "map-do", button("act", () => { this.box.close(); this.back(); }, "Close"))), el("div", "lib-body", this.wall, this.side)));
+    this.box.replaceChildren(el("div", "map-in", el("header", "", el("div", "", el("h2", "", "Start a new paper"), el("p", "", "The finished pages, shown with example text.")), el("div", "map-do", button("act", () => { this.box.close(); this.open(); }, "Open a Markdown file…"), button("act", () => { this.box.close(); this.back(); }, "Close"))), el("div", "lib-body", this.wall, this.side)));
     this.said.textContent = ""; this.tell(); this.box.showModal(); void newHome().catch(() => null).then((h) => { this.home = h; this.where(); }); this.wall.querySelector<HTMLElement>("[aria-pressed=true]")?.focus();
   }
   private page(t: Template) {

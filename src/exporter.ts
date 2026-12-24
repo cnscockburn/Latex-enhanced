@@ -1,5 +1,6 @@
-/** Getting the paper out: what to check first, the PDF, and the files a journal asks for. */
+/** Getting the paper out: what to check first, the PDF, Word, Markdown, and the files a journal asks for. */
 import { el } from "./render";
+import { markdownPage, wordPage, type Paper } from "./exports";
 import { checks, type Check, type Facts, type Point, type Rules } from "./ready";
 
 /** What a journal's .zip would hold. */
@@ -10,34 +11,48 @@ export interface ExportDesk {
   facts(): Promise<Omit<Facts, "rules">>;
   /** Makes the PDF. False if LaTeX couldn't. */ make(): Promise<boolean>;
   /** Asks where, and gives the path it was saved to. */ pdf(): Promise<string | null>; parcel(): Promise<Parcel | null>;
-  preview(): void; /** The first page, drawn small, if there is one. */ face(width: number): Promise<HTMLCanvasElement | null>; go(p: Point): void; open(path: string, show?: boolean): void;
+  preview(): void; /** The first page, drawn small, if there is one. */ face(width: number): Promise<HTMLCanvasElement | null>; go(p: Point): void; /** The paper as it stands, for Word and Markdown. */ paper(): Paper; /** Opens a file sent back from Word. */ back(): void; open(path: string, show?: boolean): void;
 }
+type Kind = "pdf" | "word" | "md" | "zip";
+const KINDS: [Kind, string][] = [["pdf", "PDF"], ["word", "Word"], ["md", "Markdown"], ["zip", "Files for a journal"]];
 const button = (cls: string, run: () => void, ...x: (Node | string)[]) => { const b = el("button", cls, ...x); b.type = "button"; b.onclick = run; return b; };
 const many = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 /** What each state is called, and the lines that draw its mark. */
-const MARK: Record<Check["state"], [string, string]> = { ok: ["M4 10.500l4 4 8-9", "Fine"], look: ["M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14M10 9.500v4M10 6.700v.01", "Worth a look"], fix: ["M10 3 2.500 16.500h15zM10 8v4M10 14.200v.01", "To fix"], wait: ["M5 10h10", "Not checked"] };
-const mark = (d: string) => { const g = el("span"); g.setAttribute("aria-hidden", "true"); g.innerHTML = `<svg viewBox="0 0 20 20"><path d="${d}"/></svg>`; return g; };
+export const MARK: Record<Check["state"], [string, string]> = { ok: ["M4 10.500l4 4 8-9", "Fine"], look: ["M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14M10 9.500v4M10 6.700v.01", "Worth a look"], fix: ["M10 3 2.500 16.500h15zM10 8v4M10 14.200v.01", "To fix"], wait: ["M5 10h10", "Not checked"] };
+export const mark = (d: string) => { const g = el("span"); g.setAttribute("aria-hidden", "true"); g.innerHTML = `<svg viewBox="0 0 20 20"><path d="${d}"/></svg>`; return g; };
 
 export class Exporter {
   private box = el("dialog", "map export");
   private x!: ExportDesk;
   private rules: Rules = { limit: 0, blind: false };
   private list = el("div", "x-list"); private side = el("aside", "tell");
+  private kind: Kind = "pdf"; private tabs = el("div", "seg x-kinds"); private body = el("div", "lib-body");
   private turn = 0; private making = false; private keepNotes = false; private all = false; private said = new Map<string, Node[]>();
   constructor(private back: () => void) {
-    document.body.append(this.box); this.box.setAttribute("aria-label", "Export");
+    document.body.append(this.box); this.box.setAttribute("aria-label", "Export"); this.tabs.setAttribute("role", "tablist"); this.tabs.setAttribute("aria-label", "What to save");
+    this.tabs.onkeydown = (e) => { const by = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? 3 : 0; if (!by) return; e.preventDefault(); this.turnTo(KINDS[(KINDS.findIndex(([k]) => k === this.kind) + by) % 4][0]); this.tabs.querySelector<HTMLElement>("[aria-selected=true]")!.focus(); };
     this.box.addEventListener("cancel", () => setTimeout(this.back));
   }
   get open() { return this.box.open; }
   private close() { this.box.close(); this.back(); }
-  show(x: ExportDesk) {
+  show(x: ExportDesk, kind = this.kind) {
     if (this.box.open) return;
     this.x = x; this.said.clear(); this.rules = { limit: 0, blind: false };
     try { this.rules = { ...this.rules, ...JSON.parse(localStorage.getItem(`rules:${x.id}`) ?? "{}") }; } catch { /* start afresh */ }
     this.list.replaceChildren(el("p", "quiet", "Checking the paper…")); this.side.replaceChildren();
-    this.box.replaceChildren(el("div", "map-in", el("header", "", el("div", "", el("h2", "", "Export"), el("p", "", x.name)), el("div", "map-do", button("act", () => this.close(), "Close"))), el("div", "lib-body", el("div", "", this.rule(), this.list), this.side)));
-    this.box.showModal();
-    void this.draw().then(() => { this.side.querySelector<HTMLElement>("button")?.focus({ preventScroll: true }); if (x.press && !x.dirty() && !x.pages()) void this.make(); });
+    this.box.replaceChildren(el("div", "map-in", el("header", "", el("div", "", el("h2", "", "Export"), el("p", "", x.name)), el("div", "map-do", button("act", () => this.close(), "Close"))), this.tabs, this.body));
+    this.box.showModal(); this.turnTo(kind); this.tabs.querySelector<HTMLElement>("[aria-selected=true]")!.focus({ preventScroll: true });
+  }
+  private turnTo(k: Kind) {
+    this.kind = k; this.turn++;
+    this.tabs.replaceChildren(...KINDS.map(([id, name]) => { const b = button("", () => { this.turnTo(id); this.tabs.querySelector<HTMLElement>("[aria-selected=true]")!.focus({ preventScroll: true }); }, name); b.setAttribute("role", "tab"); b.setAttribute("aria-selected", String(id === k)); b.tabIndex = id === k ? 0 : -1; return b; }));
+    this.body.className = `lib-body is-${k}`;
+    if (k === "word" || k === "md") {
+      const n = this.turn, desk = { paper: this.x.paper(), open: this.x.open, back: () => { this.box.close(); this.x.back(); }, live: () => this.box.open && n === this.turn }, { page, side } = (k === "word" ? wordPage : markdownPage)(desk);
+      this.body.replaceChildren(page, side); return;
+    }
+    this.body.replaceChildren(el("div", "", this.rule(), this.list), this.side);
+    void this.draw().then(() => { if (this.kind === "pdf" && this.x.press && !this.x.dirty() && !this.x.pages()) void this.make(); });
   }
   private keep() { try { localStorage.setItem(`rules:${this.x.id}`, JSON.stringify(this.rules)); } catch { /* private window */ } void this.draw(); }
   private rule() {
@@ -64,6 +79,7 @@ export class Exporter {
   private tell(where: string, ...what: (Node | string)[]) { this.said.set(where, what.map((w) => (typeof w === "string" ? document.createTextNode(w) : w))); const n = this.side.querySelector(`[data-said="${where}"]`); n?.replaceChildren(...this.said.get(where)!); }
   private line(where: string) { const p = el("p", "quiet x-said", ...(this.said.get(where) ?? [])); p.dataset.said = where; p.setAttribute("role", "status"); return p; }
   private async draw() {
+    if (this.kind !== "pdf" && this.kind !== "zip") return;
     const n = ++this.turn, x = this.x, [facts, parcel] = await Promise.all([x.facts(), x.parcel().catch(() => null)]);
     if (n !== this.turn || !this.box.open) return;
     const list = checks({ ...facts, rules: this.rules }), fix = list.filter((c) => c.state === "fix").length, look = list.filter((c) => c.state === "look").length;
@@ -76,7 +92,7 @@ export class Exporter {
       }), ...this.fine(list.filter((c) => c.state === "ok"), row));
     const busy = document.activeElement instanceof HTMLElement ? document.activeElement.dataset.k : undefined, pages = x.pages(), drop = el("input");
     const act = (k: string, name: string, run: () => Promise<string | null>, doing: string, show: boolean) => {
-      const b = button(k === "zip" ? "act r-go second" : "act r-go", () => void (async () => {
+      const b = button("act r-go", () => void (async () => {
         b.disabled = true; this.tell(k, doing);
         try { const at = await run(); this.tell(k, ...(at ? [`Saved as ${at.split(/[\\/]/).pop()} `, button("act", () => x.open(at, show), show ? "Show in folder" : "Open")] : ["Not saved, because no file was chosen."])); } catch (e) { this.tell(k, (e as Error).message); }
         b.disabled = false; void this.draw();
@@ -86,8 +102,8 @@ export class Exporter {
     const face = el("div", "x-face"); face.hidden = true;
     if (pages) void x.face(132).then((c) => { if (!c) return; const b = button("x-page", () => { this.box.close(); x.preview(); }, c); b.setAttribute("aria-label", "Open the PDF preview"); face.replaceChildren(b); face.hidden = false; }).catch(() => {});
     this.side.replaceChildren(
-      el("section", "", face, el("h3", "", "PDF"), el("p", "", x.press ? (pages ? many(pages, "page") + "." : "To read, print or share.") : "This needs the Windows app, which uses the LaTeX on your computer."), act("pdf", "Save the PDF…", () => x.pdf(), "Making the PDF…", false), ...(x.press ? [button("act", () => { this.box.close(); x.preview(); }, "Open the preview")] : []), this.line("pdf")),
-      el("section", "", el("h3", "", "Files for a journal"), el("p", "", "Journals and arXiv ask for the files behind the PDF. This puts the ones your paper uses in a .zip." + (x.press ? "" : " It needs the Windows app too.")), ...(parcel ? [el("ul", "", ...parcel.has.map((t) => el("li", "", t))), ...(parcel.notes ? [el("label", "check", drop, `Leave out ${parcel.notes === 1 ? "the task or note" : `the ${parcel.notes} tasks and notes`} kept in the paper`)] : [])] : []), act("zip", "Save the files…", async () => (parcel ? parcel.send(this.keepNotes) : null), "Making the PDF and packing the files…", true), this.line("zip")));
+      this.kind === "pdf" ? el("section", "", face, el("h3", "", "PDF"), el("p", "", x.press ? (pages ? many(pages, "page") + "." : "To read, print or share.") : "This needs the Windows app, which uses the LaTeX on your computer."), act("pdf", "Save the PDF…", () => x.pdf(), "Making the PDF…", false), ...(x.press ? [button("act", () => { this.box.close(); x.preview(); }, "Open the preview")] : []), this.line("pdf"))
+        : el("section", "", el("h3", "", "Files for a journal"), el("p", "", "Journals and arXiv ask for the files behind the PDF. This puts the ones your paper uses in a .zip." + (x.press ? "" : " It needs the Windows app too.")), ...(parcel ? [el("ul", "", ...parcel.has.map((t) => el("li", "", t))), ...(parcel.notes ? [el("label", "check", drop, `Leave out ${parcel.notes === 1 ? "the task or note" : `the ${parcel.notes} tasks and notes`} kept in the paper`)] : [])] : []), act("zip", "Save the files…", async () => (parcel ? parcel.send(this.keepNotes) : null), "Making the PDF and packing the files…", true), this.line("zip")));
     if (busy) this.side.querySelector<HTMLElement>(`[data-k="${busy}"]`)?.focus({ preventScroll: true });
   }
 }

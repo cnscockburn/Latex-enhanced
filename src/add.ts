@@ -13,6 +13,7 @@ import { matching, targetList } from "./reflist";
 import { leads } from "./gather";
 import { inWords, pasted } from "./typing";
 import { blankTable, tableOf } from "./grid";
+import { figureOf } from "./diagrams";
 import { figure, fileStem } from "./pictures";
 import { safe } from "./piece";
 import { picture, type Picture } from "./images";
@@ -27,6 +28,7 @@ export interface Shop {
   pictures(): Promise<Picture[] | null>;
   /** Copies a picture into the paper's folder and gives its name. Missing if the folder can't be written to. */
   keep: ((f: File, as?: string) => Promise<string>) | null;
+  /** Opens the diagrams, to choose or make one. */ diagram(done: (name: string) => void): void;
   findFolder(): void;
   /** A name no file in the folder has, for a first .bib file. Null with no folder. */
   newBib(): Promise<string | null>;
@@ -204,6 +206,7 @@ export class Adder {
       { group: S, name: "Table", also: "grid cells tabular rows", face: draw("M5 6.5h18M5 11h18M5 21.5h18M5 16.2h18M12 11v10.5"), hint: "or /table 4 × 3", args: true, run: (a) => { const m = /(\d+)\s*(?:[x×*,]|by)?\s*(\d+)?/i.exec(a); if (!m) { this.pickSize(); return; } this.put(blankTable(Math.min(60, Number(m?.[1] ?? 4)), Math.max(1, Math.min(12, Number(m?.[2] ?? 3)))), true, { packages: ["booktabs"] }); } },
       { group: S, name: "Picture", also: "figure image photo png pdf includegraphics", face: draw("M5 6h18v16H5zM5 18l5.5-5 4.5 4.5 3-2.5 5 4M17.5 10.5h.01"), args: true, run: (a) => this.pickPicture(this.caret, "", (n) => this.figure([n]), a) },
       { group: S, name: "Graph", also: "plot chart figure pgfplots line data", face: draw("M6 5v17h17M9 18c4 0 5-9 13-10"), run: () => this.put(blankGraph, true, { packages: ["pgfplots"] }) },
+      { group: S, name: "Diagram", also: "tikz drawing flowchart figure boxes arrows tree", face: draw("M5 5.5h7v5H5zM16 17.500h7v5h-7zM12 8h7.500v9.500"), run: () => this.shop.diagram((n) => this.put(figureOf(n), true)) },
       { group: S, name: "Code", deep: true, also: "verbatim listing program", face: face("{ }", "mono"), run: () => env("verbatim") },
       { group: I, inline: true, name: "Citation", also: "cite reference bibliography source doi paper", face: face(d.numeric ? "[1]" : "(a)"), hint: "or /cite and a name", args: true, run: (a) => this.pickWorks(this.caret, [], (keys, bib) => { const c = keys.join(","); this.put(`${citeCommand(this.text(), this.doc)}{${c}}`, false, { extra: bib, open: !!bib.length }); }, a) },
       { group: I, inline: true, name: "New reference", deep: true, also: "add doi arxiv bibtex import paper source citation", face: face("+1"), hint: "DOI, link or title", run: () => this.addWorks(this.caret, "", true) },
@@ -242,6 +245,7 @@ export class Adder {
     this.show("New table", dom, this.caret);
     dom.focus({ preventScroll: true });
   }
+  diagram(name: string) { this.put(figureOf(name), true); }
   figure(names: string[], caption = "") { this.put(figure(names, caption), true, { packages: ["graphicx"], open: !caption }); }
   /** New pictures: says what they show and what to call them, then puts them in as one figure. */
   keep(files: File[]) {

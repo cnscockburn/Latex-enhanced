@@ -3,12 +3,14 @@
  * here is drawing on top of it, plus keyboard behaviour that respects LaTeX.
  */
 import { defaultKeymap, history, historyKeymap, deleteCharBackward, deleteCharForward } from "@codemirror/commands";
-import { Annotation, EditorSelection, EditorState, Prec, StateEffect, StateField, type Range, type SelectionRange, type Text, type TransactionSpec } from "@codemirror/state";
+import { Annotation, EditorSelection, EditorState, Prec, StateEffect, StateField, type Range, type SelectionRange, type Text, type Transaction, type TransactionSpec } from "@codemirror/state";
 import { Decoration, drawSelection, EditorView, keymap, WidgetType, type Command, type DecorationSet } from "@codemirror/view";
+import { caret } from "./caret";
 import { modeOf, modes } from "./mode";
 import { MARKS } from "./project";
 import { parse, regionAt, wrapAt, type Doc, type Hole, type Obj, type Span, type Wrap } from "./parse";
 import type { Change } from "./plot";
+import { sketchOf } from "./diagrams";
 import { drawnIn, outOf, readNotes, wording, type Note } from "./notes";
 import { drawObj, el, objName, richText, spoken, tightenRoots } from "./render";
 
@@ -71,7 +73,7 @@ class NoteTag extends WidgetType {
   eq(w: NoteTag) { return w.n.text === this.n.text && w.n.label === this.n.label && w.n.done === this.n.done && w.n.by === this.n.by && w.n.kind === this.n.kind; }
   toDOM(view: EditorView) {
     const { n } = this, name = el("button", "n-name", n.by ? `${n.label}, ${n.by}` : n.label), out = el("span", `tag tag-${n.kind}`), at = () => { const p = view.posAtDOM(out); return notesIn(view.state).find((x) => x.from === p)?.from; };
-    name.type = "button"; name.tabIndex = -1; name.title = "Show in Tasks"; name.onclick = () => { const p = at(); if (p !== undefined) noteDesk.show(p); };
+    name.type = "button"; name.tabIndex = -1; name.title = n.kind === "point" ? "Show in Plan" : "Show in Tasks"; name.onclick = () => { const p = at(); if (p !== undefined) noteDesk.show(p); };
     if (n.kind === "todo") { const b = el("button", "n-box"); b.type = "button"; b.tabIndex = -1; b.setAttribute("role", "checkbox"); b.setAttribute("aria-checked", String(n.done)); b.setAttribute("aria-label", `Done: ${n.text || n.label}`); b.onclick = () => { const p = at(); if (p !== undefined) noteDesk.tick(p); }; out.append(b); }
     out.append(name);
     return out;
@@ -148,7 +150,7 @@ function sessionFor(o: Obj, d: Doc, text: (r: Span) => string, key?: string): Se
   } else if (o.kind === "refs") {
     const b = key ? d.bib.get(key) : undefined;
     if (b) { s.title = "Reference"; s.fields = [{ from: b.from, to: b.to, label: "" }]; }
-  } else if (o.kind === "figure" && !/\\begin\{axis\}|\\includegraphics/.test(text(o))) s.note = "Controls appear here for graphs written with pgfplots.";
+  } else if (o.kind === "figure" && !/\\begin\{axis\}|\\includegraphics/.test(text(o)) && !sketchOf(text(o), d)) s.note = "Controls appear here for graphs written with pgfplots.";
   return s;
 }
 function headingSession(w: Wrap): Session {
@@ -169,6 +171,7 @@ function draw(lines: Text, d: Doc, session: Session | null, pen: number | null):
     const src = text.slice(o.from, o.to), open = session && session.kind === o.kind && session.from === o.from ? session.uid : null;
     let key = `${o.kind}|${o.num ?? ""}|${o.region}|${o.block}|${src}|${outsideId}`;
     if (o.kind === "title") key += [field("title"), field("author"), field("affiliation"), field("date")].join("|");
+    if (o.kind === "figure" && d.library) key += sketchOf(src, d)?.code ?? "";
     if (o.kind === "refs") key += d.cited.join() + [...d.bib.values()].map((b) => (b.entry ? text.slice(b.from, b.to) : "")).join("");
     replace(o.dFrom, o.dTo, new ObjWidget(o, src, key, open, d, field), o.block);
     covered.push({ from: o.dFrom, to: o.dTo });
@@ -227,6 +230,14 @@ function draw(lines: Text, d: Doc, session: Session | null, pen: number | null):
   return { deco: Decoration.set(all, true), atomic: Decoration.set(hidden, true) };
 }
 
+/** The point whose paragraph is being started, which stays in sight below the words until the cursor leaves them. */
+function pointOver(old: Model, tr: Transaction, list: Note[], head: number): number | null {
+  const n = list.find((x) => x.kind === "point" && x.fold !== null && x.from >= head && !/\n[ \t]*\n/.test(tr.newDoc.sliceString(head, x.from)));
+  if (!n) return null;
+  const was = readNotes(tr.startState.doc.toString(), old.doc).find((x) => x.kind === "point" && tr.changes.mapPos(x.from, 1) === n.from);
+  return was && (was.fold === null || was.from === old.pen) ? n.from : null;
+}
+
 export const model = StateField.define<Model>({
   create(state) {
     const doc = parse(state.doc.toString());
@@ -258,8 +269,8 @@ export const model = StateField.define<Model>({
     }
     // Leaving a half-typed piece: read the document again without protecting it.
     if (before && hole(before) && session?.from !== before.from) doc = parse(src(), hole(session));
-    const head = tr.newSelection.main.head, on = tr.docChanged || pen !== null ? readNotes(src(), doc).find((n) => !n.command && !n.inside && n.from < head && head <= n.close)?.from ?? null : null;
-    pen = tr.docChanged ? (tr.isUserEvent("note") || tr.annotation(fromPanel) ? null : on) : on === pen ? pen : null;
+    const head = tr.newSelection.main.head, list = tr.docChanged || pen !== null ? readNotes(src(), doc) : [], on = list.find((n) => !n.command && !n.inside && n.from < head && head <= n.close)?.from ?? pointOver(old, tr, list, head);
+    pen = tr.docChanged && on !== null && list.find((n) => n.from === on)?.kind === "point" ? on : tr.docChanged ? (tr.isUserEvent("note") || tr.annotation(fromPanel) ? null : on) : on === pen ? pen : null;
     return !tr.docChanged && session === old.session && doc === old.doc && pen === old.pen ? { ...old, dismissed } : { doc, session, dismissed, pen, ...draw(tr.newDoc, doc, session, pen) };
   },
   provide: (f) => [EditorView.decorations.from(f, (m) => m.deco), EditorView.atomicRanges.of((v) => v.state.field(f).atomic)],
@@ -538,7 +549,7 @@ const guard = EditorState.transactionFilter.of((tr) => {
   if (!line.text.trim() && line.from >= d.bodyFrom) {
     // Starting to write in the space between two paragraphs makes a new one.
     const above = line.number > 1 ? state.doc.line(line.number - 1).text.trim() : "", below = line.number < state.doc.lines ? state.doc.line(line.number + 1).text.trim() : "";
-    const pre = above && !/^\\begin\{(?!document)[^}]*\}/.test(above) ? "\n" : "", post = below && !/^\\end\{(?!document)/.test(below) ? "\n" : "";
+    const pre = above && !/^\\begin\{(?!document)[^}]*\}/.test(above) ? "\n" : "", post = below && !/^\\end\{(?!document)|^%+[ \t]*POINT\b[^[]*:/.test(below) ? "\n" : "";
     if (pre || post) return redo({ from, insert: pre + text + post }, from + pre.length + text.length);
   }
   return tr;
@@ -559,11 +570,6 @@ const sealed = EditorState.transactionFilter.of((tr) => {
 /** The file a position is in, if it isn't the main one. */
 export const fileAt = (d: Doc, pos: number): string | null => [...d.files, ...d.tails].filter((f) => f.open <= pos && pos <= f.close).sort((a, b) => b.open - a.open)[0]?.path ?? null;
 
-/** After an equation, table or figure the cursor is drawn on the line below it, where typing goes, instead of as tall as the thing itself. */
-const below = [
-  EditorView.editorAttributes.compute(["selection", model], (state) => { const s = state.selection.main; return { class: s.empty && state.field(model).doc.objs.some((o) => o.block && o.dTo === s.head) ? "below" : "" }; }),
-  EditorView.updateListener.of((u) => { if (u.geometryChanged) { const at = `${u.view.contentDOM.offsetLeft}px`; if (u.view.dom.style.getPropertyValue("--text") !== at) u.view.dom.style.setProperty("--text", at); } }),
-];
 /** The cursor stays in the paper: what comes before the text and after \end{document} is hidden, and nothing typed there would be seen or printed. */
 const inside = EditorState.transactionFilter.of((tr) => {
   if (!tr.selection || !tr.isUserEvent("select")) return tr;
@@ -581,8 +587,8 @@ const noMarks = (t: string) => t.replace(/[\ue000\ue002][^\n]*\n|\n?[\ue001\ue00
 
 export function extensions() {
   return [
-    sealed, modes, model, guard, tidy, inside, below,
-    EditorView.clipboardInputFilter.of(noMarks), EditorView.clipboardOutputFilter.of(noMarks), mouse, history(), drawSelection(), EditorView.lineWrapping,
+    sealed, modes, model, guard, tidy, inside,
+    EditorView.clipboardInputFilter.of(noMarks), EditorView.clipboardOutputFilter.of(noMarks), mouse, history(), drawSelection(), caret, EditorView.lineWrapping,
     EditorView.scrollMargins.of(() => ({ top: 78, bottom: 40 })), // clear of the bar at the top
     EditorView.contentAttributes.of({ spellcheck: "false", "aria-label": "Document" }),
     Prec.high(keymap.of([

@@ -120,7 +120,7 @@ pub fn new_folder(app: AppHandle, name: String) -> Res<String> {
 fn split(app: &AppHandle, p: &Path) -> Option<Chosen> { Some(Chosen { dir: allow(app, p.parent()?), root: p.file_name()?.to_string_lossy().to_string() }) }
 #[tauri::command(async)]
 pub fn choose_file(app: AppHandle, window: WebviewWindow) -> Option<Chosen> {
-    let p = app.dialog().file().set_parent(&window).add_filter("LaTeX", &["tex"]).blocking_pick_file()?.into_path().ok()?;
+    let p = app.dialog().file().set_parent(&window).add_filter("LaTeX and Markdown", &["tex", "md", "markdown"]).blocking_pick_file()?.into_path().ok()?;
     split(&app, &p)
 }
 /// Asks where to save, and writes there. The dialog itself warns before replacing a file.

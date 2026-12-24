@@ -34,3 +34,44 @@ export function start(t: Template, o: { title: string; author: string; example: 
     return [path, s.replaceAll("@title@", () => say(o.title, "Untitled")).replaceAll("@author@", () => say(o.author, ""))];
   }));
 }
+
+/** What another kind of file says about itself, as LaTeX. */
+export interface Filling { title: string; authors: string[]; places: string[]; whose?: string[]; date: string; abstract: string; keywords: string; body: string; packages: string[]; cites: boolean; /** The entries for refs.bib. */ bib: string }
+/** Formats that suit writing brought in from elsewhere. */
+export const fillable = templates.filter((t) => t.id !== "letter");
+/** A paper in this format holding what was brought in. `at` is where the body starts in main.tex. */
+export function fill(t: Template, x: Filling): { files: Map<string, string>; at: number; lost: { what: string; say: string }[] } {
+  let s = start({ ...t, files: t.files.filter(([p]) => p === "main.tex") }, { title: "\ue010", author: "\ue011", example: false }).get("main.tex")!;
+  const lost: { what: string; say: string }[] = [], mine = new Set(x.whose).size > 1 ? x.whose! : null, line = x.title.replace(/\\footnote\{(?:[^{}]|\{[^{}]*\})*\}|\\\\\n?/g, " ").trim() || "Untitled";
+  // A format with a title block of its own has no table for \and to divide.
+  const all = mine ? [...new Set(mine.filter(Boolean))] : x.places;
+  // One line under several names can't show who is where, so it says.
+  const places = all.map((p) => (mine ? `${p} (${x.authors.filter((_, i) => mine[i] === p).join(", ")})` : p)).join(mine ? "; " : ", ");
+  const block = /^(ieee|apa)$/.test(t.id) || /\\preauthor|\\renewcommand\{?\\maketitle/.test(s), apart = !block && !!mine;
+  const who = t.id === "elsevier" ? x.authors.join("}\n\\author{") : apart ? x.authors.map((a, i) => (mine![i] ? `${a}\\\\ ${mine![i]}` : a)).join(" \\and ") : block || places ? x.authors.join(", ").replace(/, ([^,]*)$/, x.authors.length > 2 ? ", and $1" : " and $1") : x.authors.join(" \\and ");
+  s = s.replaceAll("\ue010", () => line).replaceAll("\ue011", () => who);
+  if (places) {
+    if (t.id === "apa") s = s.replace(/\\affiliation\{[^}]*\}/, () => `\\affiliation{${places}}`);
+    else if (t.id === "elsevier" && mine) { let n = 0; s = s.replace(/^\\author\{/gm, (m) => { const p = mine[n++]; return p ? `\\author[${all.indexOf(p) + 1}]{` : m; }).replace(/(\\author(?:\[\d+\])?\{.*\}\n)(?!\\author)/, (_, a: string) => a + all.map((p, i) => `\\affiliation[${i + 1}]{organization={${p}}}\n`).join("")); }
+    else if (t.id === "elsevier") s = s.replace(/(\\author\{.*\}\n)(?!\\author)/, (_, a: string) => `${a}\\affiliation{organization={${places}}}\n`);
+    else if (/^(ieee|thesis)$/.test(t.id)) lost.push({ what: "The affiliation", say: "isn’t shown in this format" });
+    else if (!apart) s = s.replace(/^\\author\{(.*)\}$/m, (_, a: string) => `\\author{${a}\\\\ ${places}}`);
+  }
+  if (x.date) s = s.replace("\\date{\\today}", () => `\\date{${x.date}}`);
+  let from = s.indexOf("\\begin{document}");
+  const own = /^\\(section|chapter|input)\b/m.exec(s.slice(from))!, end = s.indexOf("\\end{document}");
+  from += own.index;
+  let top = s.slice(0, from), key = x.keywords;
+  const keys = /\\begin\{(IEEEkeywords|keyword)\}\n+\\end\{\1\}\n*/;
+  top = top.replace(/\\begin\{abstract\}\n+\\end\{abstract\}\n*|\\abstract\{\n+\}\n*/, (m) => (x.abstract ? (m.startsWith("\\abstract") ? `\\abstract{\n${x.abstract}\n}\n\n` : `\\begin{abstract}\n${x.abstract}\n\\end{abstract}\n\n`) : ""));
+  if (keys.test(top)) { top = top.replace(keys, (_, n: string) => (key ? `\\begin{${n}}\n${n === "keyword" ? key.replace(/,\s*/g, " \\sep ") : key}\n\\end{${n}}\n\n` : "")); key = ""; }
+  let lead = "";
+  if (x.abstract && !top.includes(x.abstract)) lead += /^(columns|thesis)$/.test(t.id) ? `\\${t.id === "thesis" ? "chapter" : "section"}*{Abstract}\n\n${x.abstract}\n\n` : `\\begin{abstract}\n${x.abstract}\n\\end{abstract}\n\n`;
+  if (key) lead += `\\noindent\\textbf{Keywords:} ${key}\n\n`;
+  const style = t.id === "ieee" ? "IEEEtran" : t.id === "elsevier" ? "elsarticle-harv" : t.id === "apa" ? "apalike" : "plainnat", refs = x.bib.trim() ? `\n\\bibliographystyle{${style}}\n\\bibliography{refs}\n` : "";
+  // Before hyperref, which wants to be last.
+  const has = new Set([...top.matchAll(/\\usepackage(?:\[[^\]]*\])?\{([^}]*)\}/g)].flatMap((m) => m[1].split(",").map((k) => k.trim()))), want = [...x.packages.filter((p) => !has.has(p)), ...(x.cites && t.id !== "ieee" && t.id !== "elsevier" ? ["natbib"] : [])], opts: Record<string, string> = { ulem: "[normalem]", natbib: "[round]" };
+  if (want.length) { const lines = want.map((p) => `\\usepackage${opts[p] ?? ""}{${p}}\n`).join(""), h = top.search(/^\\usepackage(\[[^\]]*\])?\{hyperref\}|^\\hypersetup/m), d = top.indexOf("\\begin{document}"), at = h >= 0 ? h : d; top = top.slice(0, at) + lines + top.slice(at); }
+  top += lead;
+  return { files: new Map([["main.tex", `${top}${x.body}\n${refs}\n${s.slice(end)}`], ...(refs ? [["refs.bib", `${x.bib.trim()}\n`] as [string, string]] : [])]), at: top.length, lost };
+}

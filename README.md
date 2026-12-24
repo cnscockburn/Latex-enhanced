@@ -37,7 +37,7 @@ The app reopens your last paper, saves straight to disk, creates new papers, mak
 ## Use it
 
 - Open a paper with Ctrl+Shift+O and choose its folder. Files added with `\input` or `\include`, the `.bib` files and the figures open with it, and the paper reads as one document. Use Chrome or Edge to save back to the same files.
-- The top line has everything you need most: Save, the word count, Structure, Tasks, Changes, Export and the PDF preview. "Save" turns red when there is something to save.
+- The top line has everything you need most: Save, the word count, Plan, Structure, Tasks, Changes, Export and the PDF preview. "Save" turns blue when there is something to save.
 - Select some words with the mouse for a small bar: bold, italic, add a task, or suggest an edit.
 - The switch in the top line goes between Edit, Review and View (Ctrl+Shift+E). In Review, typing over the paper suggests an edit and leaves the text as it is, and selecting words offers a task or a note about them. You can sign what you add. In View the paper can only be read, with tasks and suggestions hidden.
 - Ctrl+S saves only the files you changed. If one was changed elsewhere in the meantime, you are asked first.
@@ -48,6 +48,10 @@ The app reopens your last paper, saves straight to disk, creates new papers, mak
 - Ctrl+Enter (in the Windows app) shows the PDF preview beside your text, and updates it each time you save. Click a line in the preview to go to it in the text; the preview follows as you move through the text. "Full size" fills the window. LaTeX's working files are kept out of your paper's folder.
 - LaTeX's errors and warnings are listed under "problems" in plain words. Each missing label or reference is listed once, with every place that uses it. Click a place to go to it. The list opens by itself only for new mistakes. If a package is missing, you can install it from there with MiKTeX; nothing is downloaded until you click.
 - "Export" checks the paper and saves it. The checks cover tasks, edits, flags, comments that would print, the PDF, references, DOIs, spelling, unused pictures, your word limit, and names that would show in a blind review. "Save the PDF" asks where to put it. "Save the files" packs what a journal or arXiv asks for into one `.zip`: the LaTeX files, the pictures and styles they use, and the finished reference list, without your tasks and notes.
+- "Word", in Export, saves a `.docx` with real headings, equations that can be edited, and numbers and cross-references that Word keeps in step. Your suggested edits can go as tracked changes and your tasks as comments. To use your own styles, choose a Word file that has them.
+- When the Word file comes back, drop it on the window, or choose "Open the marked-up file" in Export. Each change is shown in the paper, to accept or reject, and each comment can be kept as a task. Changes made without tracking are found too, on the computer that sent the file.
+- "Markdown", in Export, saves the paper as Markdown with its pictures and references beside it.
+- To start a paper from notes, open or drop a `.md` file. You see how it will read, choose a format, and see anything that is missing or can't be carried over before the paper is made.
 - The top line counts the words in this section and in the whole paper. Click it for the parts, and to choose whether the abstract and the references count towards the total.
 - Type `/` at the start of a line or after a space to add something: a section, list, equation, table, picture, graph, citation, cross-reference, footnote, link, theorem and more. Keep typing to narrow the list, then press Enter. `/table 4x3`, `/cite bainbridge` and `/ref fig 3` skip the steps in between.
 - Each kind of element has its own input beside the text: a grid for tables, points (typed or pasted) or a formula for graphs, with exact limits, number spacing and logarithmic scales for each axis, a symbol palette for equations, thumbnails for pictures. A citation has its page, the words before it and how it reads in the sentence. Click an element already in the paper to get the same input, and press Esc to go back. "Show as code" gives you the LaTeX.
@@ -65,6 +69,8 @@ The app reopens your last paper, saves straight to disk, creates new papers, mak
 - Rest the pointer on a citation, cross-reference or footnote to see what it refers to.
 - The line you are writing stays at a steady height once it is past the middle of the window. "Settings", under the file name, has settings for that, for the theme, text size and contrast, for fading everything but the current paragraph or section, and for the word count.
 - Drop or paste a picture and write its caption. The file is named from the caption unless you type a name, and the file goes in the paper's folder, beside the others. Several at once make one figure, side by side. A file is never replaced.
+- "Plan" lists what each paragraph says, by section, with the pictures, graphs, diagrams, tables, equations and quotations that go with it. The switch at the top gives more room to the text or to the artifacts. Type a point, press Enter for the next, and drag the dots to move them. A hollow dot is a paragraph still to be written: click it to write it. "Add", beside a point, plans a figure, table or anything else for it, and "Make" puts it in the paper with those words as its caption.
+- "Diagrams", under the file name, keeps every TikZ diagram in one file, `diagrams.tex`. The paper uses them by name, with `\diagram{name}`, so the same one can appear in several places. Write one beside its drawing, start from an example, rename it, copy it, or move a drawing that is already in the text into the file. The app draws them with your LaTeX. The file is ordinary LaTeX and works in any editor.
 - "Pictures", under the file name, shows every picture in the folder: missing, in the paper, or not used. Rename one and every mention changes with it; the old file is removed when you save, unless another `.tex` file still uses it. You can also swap one for another. If a script makes a figure again, the new one appears within a few seconds.
 - "Add reference", above the reference list, takes DOIs, links, arXiv numbers, BibTeX or a title, several at a time, and shows each one before it goes in. References you already have are marked. Paste any of these but a title into a sentence to add and cite it in one go, or press Esc to leave what you pasted. Only the number or title is sent, to Crossref or DataCite, and only when you press Enter.
 - Click a citation, or an entry in the reference list, to edit the reference as ordinary fields. Only the words you change are changed in the `.bib` file. "Show as code" gives you the entry itself. "Add or remove references" changes what is cited.
@@ -93,11 +99,13 @@ The period is nearly constant, in order to keep time.
 % EDIT: Shorter
 %   - in order to
 %   + to
+% POINT: The period hardly changes for small swings
 ```
 
 - The name in round brackets is optional. The kind in square brackets is `source`, `check`, `expand`, `reword`, `ask` or a word of your own. `[x]` marks a task as done.
 - `|` quotes the words the task is about, and `>` is a reply.
 - In an edit, `-` is the wording now and `+` the wording suggested. Leave out what follows `+` to suggest deleting the words. If the words have changed since, the edit can't be accepted by mistake.
+- `POINT` says what the paragraph above it is for, and appears in Plan. With an empty line above it, the paragraph is still to be written. A line such as `% POINT [table]: Periods by angle` below it plans something to go with it: `figure`, `graph`, `diagram`, `table`, `equation`, `quotation` or `code`.
 - `FIXME` and `XXX` are read as tasks.
 
 ## Papers from other people

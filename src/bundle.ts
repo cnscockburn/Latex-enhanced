@@ -20,6 +20,31 @@ export async function zip(files: [string, Uint8Array<ArrayBuffer>][], now = new 
   for (const b of [...parts, ...index, end]) { out.set(b, p); p += b.length; }
   return out;
 }
+/** What is in a .zip, by name. Only the names asked for are unpacked, and never more than `most` letters of them. */
+export async function unzip(b: Uint8Array, want: (name: string) => boolean, most = 200 * 1024 * 1024): Promise<Map<string, Uint8Array<ArrayBuffer>>> {
+  const v = new DataView(b.buffer, b.byteOffset, b.byteLength), out = new Map<string, Uint8Array<ArrayBuffer>>(), bad = () => new Error("This file is damaged, and can’t be read.");
+  let e = b.length - 22;
+  while (e >= 0 && v.getUint32(e, true) !== 0x06054b50) e--;
+  if (e < 0) throw bad();
+  try {
+    for (let n = v.getUint16(e + 10, true), p = v.getUint32(e + 16, true), left = most; n > 0; n--) {
+      if (v.getUint32(p, true) !== 0x02014b50) throw bad();
+      const how = v.getUint16(p + 10, true), size = v.getUint32(p + 20, true), full = v.getUint32(p + 24, true), len = v.getUint16(p + 28, true), at = v.getUint32(p + 42, true), name = new TextDecoder().decode(b.subarray(p + 46, p + 46 + len));
+      p += 46 + len + v.getUint16(p + 30, true) + v.getUint16(p + 32, true);
+      if (!want(name)) continue;
+      if ((left -= full) < 0) throw new Error("This file is too large to open here.");
+      const from = at + 30 + v.getUint16(at + 26, true) + v.getUint16(at + 28, true), body = b.slice(from, from + size);
+      if (how === 0) { out.set(name, body); continue; }
+      if (how !== 8) throw bad();
+      // It is measured as it opens, since a damaged file can claim to be smaller than it is.
+      const r = new Blob([body]).stream().pipeThrough(new DecompressionStream("deflate-raw")).getReader(), all = new Uint8Array(full);
+      let k = 0;
+      for (let x = await r.read(); !x.done; x = await r.read()) { if (k + x.value.length > full) throw bad(); all.set(x.value, k); k += x.value.length; }
+      out.set(name, all);
+    }
+  } catch (x) { throw x instanceof Error && /^This file/.test(x.message) ? x : bad(); }
+  return out;
+}
 /** The text without its notes to yourself. A note after other words leaves its % behind, so the line still ends as it did. */
 export function withoutNotes(doc: string, notes: { from: number; to: number }[]): string {
   let out = "", p = 0;

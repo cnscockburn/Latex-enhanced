@@ -17,6 +17,11 @@ use tauri_plugin_dialog::DialogExt;
 #[derive(Default)]
 pub struct Press { child: Mutex<Option<Child>>, busy: AtomicBool, stop: AtomicBool, saved: Mutex<HashSet<PathBuf>> }
 
+impl Press {
+    /// Notes a file the person chose to save, so it can be opened from here.
+    pub fn saved(&self, p: &Path) { self.saved.lock().unwrap().insert(p.to_owned()); }
+}
+
 const ENGINES: [&str; 3] = ["pdflatex", "xelatex", "lualatex"];
 const STOPPED: &str = "Stopped";
 
@@ -101,6 +106,63 @@ fn run(p: &Press, mut c: Command, limit: u64) -> Res<bool> {
     }
 }
 
+/// LaTeX with the options every run has, whatever it is given.
+fn latex(exe: &Path, engine: &str, get: bool, cwd: &Path, own: &std::ffi::OsStr) -> Command {
+    let mut c = Command::new(exe);
+    c.current_dir(cwd).env("max_print_line", "4000").args(["-interaction=nonstopmode", "-file-line-error"]).arg(own);
+    // The paper may only run the few converters LaTeX itself vouches for.
+    let lua = engine == "lualatex";
+    if lua { c.arg("--nosocket"); }
+    if is_miktex(exe) { if !lua { c.arg("-max-print-line=4000"); } c.args(["-restrict-write18", if get { "-enable-installer" } else { "-disable-installer" }]); } else { c.arg("-shell-restricted"); }
+    c
+}
+
+/// Draws diagrams, one to a page, from a document the page has written. It runs where the paper does, with the same limits,
+/// and everything stays in the cache. Gives what LaTeX said and the pages, which are kept until the document changes.
+fn draw(press: &Press, x: &Paper, source: &str, engine: &str, get: bool, trusted: bool) -> Res<(String, Vec<u8>)> {
+    if !ENGINES.contains(&engine) { return Err("No such engine".into()); }
+    if engine == "lualatex" && !trusted { return Err(trust::NEEDED.into()); }
+    let exe = program(engine).ok_or("NO_LATEX")?;
+    let dir = x.out.join("drawn");
+    fs::create_dir_all(&dir).map_err(told)?;
+    for e in fs::read_dir(&dir).into_iter().flatten().flatten() {
+        if when(&e.path()).and_then(|t| t.elapsed().ok()).is_some_and(|t| t.as_secs() > 30 * 86_400) { let _ = fs::remove_file(e.path()); }
+    }
+    let stem = format!("le-{}", mark(&format!("{engine}|{source}")));
+    let file = |ext: &str| dir.join(format!("{stem}.{ext}"));
+    if !file("pdf").is_file() {
+        fs::write(file("tex"), source).map_err(told)?;
+        let mut own = std::ffi::OsString::from("-output-directory=");
+        own.push(&dir);
+        // An empty last place means LaTeX's own.
+        let (sep, mut at) = (if cfg!(windows) { ";" } else { ":" }, std::ffi::OsString::from("."));
+        at.push(sep); at.push(&dir); at.push(sep);
+        let mut c = latex(&exe, engine, get, &x.cwd, &own);
+        c.env("TEXINPUTS", &at).arg(format!("{stem}.tex"));
+        let ran = run(press, c, if get { 900 } else { 120 });
+        for ext in ["tex", "aux", "out", "toc", "bcf", "run.xml"] { let _ = fs::remove_file(file(ext)); }
+        if let Err(e) = ran { let _ = fs::remove_file(file("pdf")); return Err(e); }
+    }
+    Ok((String::from_utf8_lossy(&fs::read(file("log")).unwrap_or_default()).to_string(), fs::read(file("pdf")).unwrap_or_default()))
+}
+/// A press of its own, so that drawing never waits for the pages or stops them.
+#[derive(Default)]
+pub struct Pen(Press);
+/// The log's length in four bytes, the log, then the pages.
+#[tauri::command(async)]
+pub fn tex_draw(app: AppHandle, pen: State<Pen>, dir: String, root: String, engine: String, get: bool, source: String) -> Res<Response> {
+    let x = paper(folder(&app, &dir)?, &root, &cache(&app)?)?;
+    if pen.0.busy.swap(true, Ordering::SeqCst) { return Err("LaTeX is already drawing".into()); }
+    let made = draw(&pen.0, &x, &source, &engine, get, trust::is(&app, &dir));
+    pen.0.busy.store(false, Ordering::SeqCst);
+    let (log, pdf) = made?;
+    let mut out = u32::try_from(log.len()).map_err(told_any)?.to_le_bytes().to_vec();
+    out.extend_from_slice(log.as_bytes());
+    out.extend_from_slice(&pdf);
+    Ok(Response::new(out))
+}
+fn told_any<E: std::fmt::Display>(e: E) -> String { e.to_string() }
+
 fn build(press: &Press, x: &Paper, engine: &str, get: bool, trusted: bool, tell: &dyn Fn(&str)) -> Res<Made> {
     if !ENGINES.contains(&engine) { return Err("No such engine".into()); }
     if engine == "lualatex" && !trusted { return Err(trust::NEEDED.into()); }
@@ -117,13 +179,8 @@ fn build(press: &Press, x: &Paper, engine: &str, get: bool, trusted: bool, tell:
     own.push(&x.out);
     let limit = if get { 900 } else { 240 };
     let typeset = || {
-        let mut c = Command::new(&exe);
-        c.current_dir(&x.cwd).env("max_print_line", "4000").args(["-interaction=nonstopmode", "-file-line-error", "-synctex=1"]).arg(&own);
-        // The paper may only run the few converters LaTeX itself vouches for.
-        let lua = engine == "lualatex";
-        if lua { c.arg("--nosocket"); }
-        if miktex { if !lua { c.arg("-max-print-line=4000"); } c.args(["-restrict-write18", if get { "-enable-installer" } else { "-disable-installer" }]); } else { c.arg("-shell-restricted"); }
-        c.arg(format!("./{}", x.file));
+        let mut c = latex(&exe, engine, get, &x.cwd, &own);
+        c.args(["-synctex=1"]).arg(format!("./{}", x.file));
         run(press, c, limit)
     };
     let (between, pdf, log) = (["aux", "toc", "lof", "lot", "out", "bbl", "ind"], x.made("pdf"), x.made("log"));
@@ -217,7 +274,7 @@ fn keep(app: &AppHandle, window: &WebviewWindow, near: Option<&Path>, name: &str
         if p.exists() { return Err(format!("{} already exists", p.display())); }
     }
     put(&p, bytes)?;
-    app.state::<Press>().saved.lock().unwrap().insert(p.clone());
+    app.state::<Press>().saved(&p);
     Ok(Some(p.to_string_lossy().to_string()))
 }
 #[tauri::command(async)]
@@ -233,6 +290,14 @@ pub fn save_zip(app: AppHandle, window: WebviewWindow, request: Request<'_>) -> 
     let InvokeBody::Raw(b) = request.body() else { return Err("Nothing to save".into()) };
     if !b.starts_with(b"PK") { return Err("Nothing to save".into()); }
     keep(&app, &window, None, &name, "zip", "Save the files to send", b)
+}
+/// The Word file the page has made. A .docx is a .zip inside.
+#[tauri::command(async)]
+pub fn save_word(app: AppHandle, window: WebviewWindow, request: Request<'_>) -> Res<Option<String>> {
+    let name = request.headers().get("x-name").and_then(|v| v.to_str().ok()).map_or_else(|| "paper.docx".into(), unescape);
+    let InvokeBody::Raw(b) = request.body() else { return Err("Nothing to save".into()) };
+    if !b.starts_with(b"PK") { return Err("Nothing to save".into()); }
+    keep(&app, &window, None, &name, "docx", "Save the Word file", b)
 }
 /// Opens a file saved a moment ago, or shows where it is. Nothing else can be opened this way.
 #[tauri::command(async)]
@@ -279,6 +344,23 @@ mod tests {
         fs::write(d.join("chapters/two.tex"), "\\section{Two}\\label{b}\nText \\nonsense here.\n").unwrap();
         let m = make(&d, &c);
         assert!(m.pdf && m.log.contains("chapters/two.tex:2: Undefined control sequence"), "{}", m.log);
+        let _ = fs::remove_dir_all(d.parent().unwrap());
+    }
+    #[test]
+    fn draws_diagrams_and_leaves_the_folder_alone() {
+        if program("pdflatex").is_none() { return; }
+        let (d, c) = set("pen");
+        fs::write(d.join("main.tex"), "\\documentclass{article}\\begin{document}x\\end{document}").unwrap();
+        let x = paper(d.clone(), "main.tex", &c).unwrap();
+        let go = |s: &str| draw(&Press::default(), &x, s, "pdflatex", false, false).unwrap();
+        let (log, pdf) = go("\\documentclass{article}\n\\begin{document}\nHello \\wrong\n\\end{document}\n");
+        assert!(pdf.starts_with(b"%PDF") && log.contains(":3: Undefined control sequence"), "{log}");
+        assert_eq!(listed(&d, &["tex".into(), "aux".into(), "log".into(), "pdf".into()]), ["main.tex"]);
+        // Programs named by the drawing are refused, as they are for the paper.
+        let (log, _) = go("\\documentclass{article}\n\\begin{document}\\immediate\\write18{echo hi > made.tex}x\\end{document}\n");
+        assert!(!d.join("made.tex").exists() && !log.contains("runsystem(echo hi > made.tex)...executed"), "{log}");
+        assert!(draw(&Press::default(), &x, "x", "lualatex", false, false).unwrap_err().contains("NEEDS_TRUST"));
+        assert!(draw(&Press::default(), &x, "x", "cmd", false, true).is_err());
         let _ = fs::remove_dir_all(d.parent().unwrap());
     }
     #[test]
