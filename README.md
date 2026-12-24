@@ -2,6 +2,8 @@
 
 A LaTeX editor that shows your paper typeset while you write it. Your `.tex` file stays a normal LaTeX file: the editor only changes the text you edit.
 
+The [docs](docs/index.md) explain how to use it. `npm run docs` makes them into a website in `site/`.
+
 Status: early prototype. It opens with a sample paper to try.
 
 ## Install it

@@ -9,6 +9,7 @@
     "preview": "vite preview",
     "test": "vitest run",
     "previews": "bash tools/previews.sh",
+    "docs": "node tools/docs.mjs",
     "app": "tauri dev",
     "app:build": "tauri build"
   },

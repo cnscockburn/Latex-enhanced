@@ -11,6 +11,7 @@ A LaTeX editor whose main goal is to be beautiful to read and a pleasure to writ
 - `npm test`: unit tests
 - `npm run build`: type check and build to `dist/`
 - `npm run previews`: makes the template pictures again from their printed pages. Needs LaTeX with the packages they use.
+- `npm run docs`: makes the docs site in `site/` from `docs/*.md`. `docs/pictures/` holds a light and a dark picture of each screen; take both again when a screen changes.
 - `npm run app`: the Windows app, on port 5174. `npm run app:build` makes the installer.
 - `cd src-tauri; cargo test`: tests for files, git, LaTeX and trust. `cargo clippy --all-targets -- -D warnings` must pass too.
 - `node tools/smoke.mjs <exe>`: opens the finished app and tries attacks from inside the page. It adds a test paper to the recent ones. It looks for the wording of some errors in `src-tauri/src`, so change both together; it only runs on `main`, or with `[installer]` in the commit message.
@@ -70,6 +71,8 @@ A LaTeX editor whose main goal is to be beautiful to read and a pleasure to writ
 - Everything the app says has one voice: plain British English that names the action and what it acts on ("Restore this version", "Remove from paper"). Use the ordinary word, not a figure of speech or a maxim. The app never says "I", and nothing in it waits, wants or knows.
 - One name for each thing: task, suggested edit, editing flag, note, problem (not issue), PDF preview, Export, Structure, Changes, version and Save version (not commit), Send changes and Get changes (not push and pull), Passage history, milestone, document setup, Plan, point, diagram, artifact (only on the switch in Plan), dictionary, references (not works). Remove (from the paper), delete (a row or column), restore (an earlier version), recover (unsaved work), merge (two people's changes).
 - An error says what happened, then what to do. Example text in templates is a short, ordinary example of that kind of document. It never gives advice about writing. No maxims anywhere: no neat contrasts, no “do X, not Y”, no sentence that could go on a poster.
+
+- The docs follow the same rules. When a feature, its name or a shortcut changes, change its page in `docs/` too. A new page is listed in `GROUPS` in `tools/docs.mjs`, which reads only the Markdown the docs use. Links stay relative, so the site works at any address.
 
 ## Watch out
 
