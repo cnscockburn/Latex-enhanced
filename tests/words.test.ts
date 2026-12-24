@@ -4,6 +4,7 @@ import gbDic from "../node_modules/dictionary-en-gb/index.dic?raw";
 import usAff from "../node_modules/dictionary-en/index.aff?raw";
 import usDic from "../node_modules/dictionary-en/index.dic?raw";
 import { expect, it } from "vitest";
+import { certain, SLIPS } from "../src/slips";
 import { leaning, Speller, tokens, tongue } from "../src/words";
 
 const gb = nspell(gbAff, gbDic), us = nspell(usAff, usDic), british = new Speller(gb, us), american = new Speller(us, gb);
@@ -39,4 +40,14 @@ it("reads the paper's own language", () => {
   expect(tongue("\\usepackage[french,main=american]{babel}")).toBe("american");
   expect(tongue("\\usepackage[ngerman]{babel}")).toBe("none");
   expect(tongue("% \\usepackage[ngerman]{babel}\n\\usepackage{graphicx}")).toBeNull();
+});
+
+it("corrects only what has one answer", () => {
+  const book = { correct: (w: string) => ["receive", "occurring", "from", "form", "planning", "planing", "network"].includes(w), suggest: () => [] };
+  expect(certain("teh", book)).toBe("the"); expect(certain("Teh", book)).toBe("The"); expect(certain("TEH", book)).toBeNull();
+  expect(certain("netwrok", book)).toBe("network"); expect(certain("occuring", book)).toBe("occurring");
+  expect(certain("logits", book)).toBeNull(); expect(certain("Netwrok", book)).toBeNull();
+});
+it("lists only real slips, with real words for them", () => {
+  for (const [bad, good] of SLIPS) for (const w of good.split(" ")) { expect(british.check(w) !== 1 || american.check(w) !== 1, w).toBe(true); expect(gb.correct(bad) || us.correct(bad), bad).toBe(false); }
 });

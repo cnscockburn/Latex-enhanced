@@ -3,11 +3,15 @@ import { closeBrace, type Span } from "./parse";
 
 /** `body` is the formula or coordinates; `legend` the words of its name; `end` the end of the whole \\addplot. */
 export interface Series { body: Span; legend: Span | null; from: number; end: number; coords: boolean; marks: boolean; domain: string; points: [number, number][]; dashed: boolean; hidden: boolean; name: string; opts: Span | null; at: number }
+export type Side = "x" | "y";
+/** One axis as it is written: its ends and the step between its numbers, blank where they fit the data. */
+export interface Scale { min: string; max: string; step: string; log: boolean; /** The numbers to print, if they are listed one by one. */ list: number[] | null }
 export interface Plot {
   axis: Span;
   opts: Span | null;
   xmin: number; xmax: number; ymin: number; ymax: number;
   dataMin: number; dataMax: number;
+  /** What the figure says about each axis itself. The rest is worked out from the data. */ set: Record<Side, Scale>;
   grid: boolean;
   xlabel: string; ylabel: string;
   series: Series[];
@@ -80,7 +84,7 @@ export function readPlot(s: string): Plot | null {
   if (s[i] === "[") { const n = closeBrace(s, i, e, "[", "]"); if (n < 0) return null; opts = { from: i + 1, to: n - 1 }; i = n; }
   const o = options(s, opts), get = (k: string) => o.find((x) => x.key === k)?.value;
   const num = (k: string) => { const v = get(k); return v === undefined || v === "" || !Number.isFinite(Number(v)) ? undefined : Number(v); };
-  if (["xmode", "ymode"].some((k) => get(k) === "log")) return null;
+  const scale = (k: Side): Scale => { const say = (x: string) => { const v = num(x); return v === undefined ? "" : String(get(x)); }, list = /^\{?((?:\s*-?[\d.]+\s*,)*\s*-?[\d.]+)\s*\}?$/.exec(get(`${k}tick`) ?? ""); return { min: say(`${k}min`), max: say(`${k}max`), step: Number(get(`${k}tick distance`)) > 0 ? get(`${k}tick distance`)! : "", log: get(`${k}mode`) === "log", list: list ? list[1].split(",").map(Number) : null }; }, set = { x: scale("x"), y: scale("y") };
   const series: Series[] = [];
   const re = /(?<!\\)%.*|\\addplot\+?|\\addlegendentry(?=\{)/g;
   re.lastIndex = i;
@@ -105,7 +109,8 @@ export function readPlot(s: string): Plot | null {
       const lo = Number(dom[1]), hi = Number(dom[2]);
       points = Array.from({ length: 81 }, (_, k) => lo + ((hi - lo) * k) / 80).map((x) => [x, f(x)]);
     }
-    points = points.filter((p) => p.every(Number.isFinite));
+    // Nothing at zero or below has a place on a logarithmic scale.
+    points = points.filter((p) => p.every(Number.isFinite) && !(set.x.log && p[0] <= 0) && !(set.y.log && p[1] <= 0));
     if (!points.length) return null;
     const semi = /^\s*;/.exec(s.slice(b, e));
     series.push({ body: { from: j + lead[0].length + 1, to: b - 1 }, legend: null, from: a.index, end: b + (semi?.[0].length ?? 0), coords: !!lead[1], marks: list.some((x) => x.key === "only marks"), domain: list.find((x) => x.key === "domain")?.value ?? get("domain") ?? "-5:5", points, dashed: list.some((x) => /dash|dotted/.test(x.key)), hidden: list.some((x) => x.key === "draw" && x.value === "none"), name: "", opts: po, at });
@@ -113,13 +118,14 @@ export function readPlot(s: string): Plot | null {
   }
   if (!series.length) return null;
   const xs = series.flatMap((q) => q.points.map((p) => p[0]));
-  const dataMin = Math.min(...xs), dataMax = Math.max(...xs), xmin = num("xmin") ?? dataMin, xmax = num("xmax") ?? dataMax;
+  const dataMin = Math.min(...xs), dataMax = Math.max(...xs), low = (v: number | undefined, log: boolean) => (log && v !== undefined && v <= 0 ? undefined : v), xmin = low(num("xmin"), set.x.log) ?? dataMin, xmax = num("xmax") ?? dataMax;
   const ys = series.filter((q) => !q.hidden).flatMap((q) => q.points.filter((p) => p[0] >= xmin - 1e-9 && p[0] <= xmax + 1e-9).map((p) => p[1]));
-  let ymin = num("ymin") ?? Math.min(...ys, Infinity), ymax = num("ymax") ?? Math.max(...ys, -Infinity);
+  let ymin = low(num("ymin"), set.y.log) ?? Math.min(...ys, Infinity), ymax = num("ymax") ?? Math.max(...ys, -Infinity);
   if (!Number.isFinite(ymin) || !Number.isFinite(ymax)) { ymin = 0; ymax = 1; }
   if (ymax <= ymin) ymax = ymin + 1;
+  if (set.y.log && ymin <= 0) ymin = ymax / 1000;
   const g = get("grid") ?? (o.some((x) => x.key === "grid") ? "major" : "none");
-  return { axis: { from: m.index, to: e + 10 }, opts, xmin, xmax: xmax > xmin ? xmax : xmin + 1, ymin, ymax, dataMin, dataMax, grid: g !== "none",
+  return { axis: { from: m.index, to: e + 10 }, opts, xmin, xmax: xmax > xmin ? xmax : xmin + 1, ymin, ymax, dataMin, dataMax, set, grid: g !== "none",
     xlabel: strip(get("xlabel") ?? ""), ylabel: strip(get("ylabel") ?? ""), series };
 }
 
@@ -144,6 +150,21 @@ export function ticks(lo: number, hi: number, want = 5): number[] {
   const raw = (hi - lo) / want, mag = 10 ** Math.floor(Math.log10(raw)), r = raw / mag;
   const degree = hi - lo >= 60 && hi - lo <= 360 ? [15, 30, 45, 60].find((t) => t >= raw * 0.8) : undefined;
   const step = degree ?? (r <= 1 ? 1 : r <= 2 ? 2 : r <= 2.5 ? 2.5 : r <= 5 ? 5 : 10) * mag;
+  const out: number[] = [];
+  for (let k = Math.ceil(lo / step - 1e-9); k * step <= hi + step * 1e-9; k++) out.push(Number((k * step).toPrecision(12)));
+  return out;
+}
+
+/** The numbers along one axis: the ones asked for, or a readable few. */
+export function marks(lo: number, hi: number, s: Scale): number[] {
+  if (s.list) return s.list.filter((t) => t >= lo - 1e-9 && t <= hi + 1e-9);
+  if (s.log) {
+    const out: number[] = [], a = Math.floor(Math.log10(lo)), b = Math.ceil(Math.log10(hi));
+    for (const by of [[1], [1, 2, 5]]) { out.length = 0; for (let e = a; e <= b; e++) for (const m of by) { const v = Number((m * 10 ** e).toPrecision(12)); if (v >= lo * (1 - 1e-9) && v <= hi * (1 + 1e-9)) out.push(v); } if (out.length > 1) break; }
+    const every = Math.ceil(out.length / 8); return out.filter((_, i) => i % every === 0);
+  }
+  const step = Number(s.step);
+  if (!(step > 0) || (hi - lo) / step > 60) return ticks(lo, hi);
   const out: number[] = [];
   for (let k = Math.ceil(lo / step - 1e-9); k * step <= hi + step * 1e-9; k++) out.push(Number((k * step).toPrecision(12)));
   return out;

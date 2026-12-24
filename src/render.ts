@@ -6,7 +6,7 @@ import { checkAll, checking, cleanDoi, resultFor, stopChecking } from "./crossre
 import { captionSpan } from "./elements";
 import { decode } from "./bibtext";
 import { picture } from "./images";
-import { readPlot, ticks, type Plot } from "./plot";
+import { marks, readPlot, type Plot } from "./plot";
 
 export function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = "", ...kids: (Node | string)[]): HTMLElementTagNameMap[K] {
   const n = document.createElement(tag);
@@ -205,19 +205,21 @@ let clip = 0;
 const words = (s: string) => decode(s, "text").text;
 export function chart(p: Plot): SVGElement {
   const L = 48, R = 474, T = 26, B = 226, id = `clip${clip++}`;
-  const X = (x: number) => L + ((x - p.xmin) / (p.xmax - p.xmin)) * (R - L), Y = (y: number) => B - ((y - p.ymin) / (p.ymax - p.ymin)) * (B - T);
+  const along = (v: number, lo: number, hi: number, log: boolean) => (log ? (Math.log10(v) - Math.log10(lo)) / (Math.log10(hi) - Math.log10(lo)) : (v - lo) / (hi - lo));
+  const X = (x: number) => L + along(x, p.xmin, p.xmax, p.set.x.log) * (R - L), Y = (y: number) => B - along(y, p.ymin, p.ymax, p.set.y.log) * (B - T);
+  const power = (t: number) => { const e = Math.log10(t); return Number.isInteger(e) && Math.abs(e) > 3 ? `10${String(e).replace(/./g, (c) => "⁻⁰¹²³⁴⁵⁶⁷⁸⁹"["-0123456789".indexOf(c)])}` : String(t); };
   const shown = p.series.filter((s) => !s.hidden);
   const root = svg("svg", { viewBox: `0 ${p.ylabel ? -14 : 0} 600 ${(p.xlabel ? 280 : 262) + (p.ylabel ? 14 : 0)}`, role: "img", "aria-label": `Line chart${shown.length ? ` of ${shown.map((s) => s.name || "a series").join(" and ")}` : ""}, x from ${p.xmin} to ${p.xmax}` });
   const cp = svg("clipPath", { id });
   cp.append(svg("rect", { x: L, y: T - 3, width: R - L + 3, height: B - T + 6 }));
   root.append(cp);
-  const yt = ticks(p.ymin, p.ymax), dp = Math.max(0, ...yt.map((t) => (String(t).split(".")[1] ?? "").length));
+  const yt = marks(p.ymin, p.ymax, p.set.y), dp = Math.max(0, ...yt.map((t) => (String(t).split(".")[1] ?? "").length));
   for (const t of yt) {
     if (p.grid) root.append(svg("line", { x1: L, x2: R, y1: Y(t), y2: Y(t), class: "c-grid" }));
-    root.append(svg("text", { x: L - 10, y: Y(t) + 5, "text-anchor": "end", class: "c-tick" }, t.toFixed(Math.min(dp, 4)).replace("-", "−")));
+    root.append(svg("text", { x: L - 10, y: Y(t) + 5, "text-anchor": "end", class: "c-tick" }, p.set.y.log ? power(t) : t.toFixed(Math.min(dp, 4)).replace("-", "−")));
   }
   root.append(svg("line", { x1: L, x2: R, y1: B, y2: B, class: "c-axis" }));
-  for (const t of ticks(p.xmin, p.xmax)) root.append(svg("text", { x: X(t), y: B + 24, "text-anchor": "middle", class: "c-tick" }, String(t).replace("-", "−")));
+  for (const t of marks(p.xmin, p.xmax, p.set.x)) root.append(svg("text", { x: X(t), y: B + 24, "text-anchor": "middle", class: "c-tick" }, p.set.x.log ? power(t) : String(t).replace("-", "−")));
   if (p.xlabel) root.append(svg("text", { x: (L + R) / 2, y: B + 48, "text-anchor": "middle", class: "c-tick" }, words(p.xlabel)));
   if (p.ylabel) root.append(svg("text", { x: 0, y: 4, class: "c-tick" }, words(p.ylabel)));
   const ends: { y: number; name: string; k: number }[] = [];

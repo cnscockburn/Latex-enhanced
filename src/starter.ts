@@ -1,5 +1,6 @@
 /** Starting a new paper: choose a page you like the look of, and give it a title. */
 import { el } from "./render";
+import { chooseHome, newHome } from "./file";
 import { folderFor, start, templates, type Template } from "./templates";
 
 const button = (cls: string, run: () => void, ...x: (Node | string)[]) => { const b = el("button", cls, ...x); b.type = "button"; b.onclick = run; return b; };
@@ -13,6 +14,8 @@ export class Starter {
   private wall = el("div", "lib-grid");
   private said = el("p", "quiet");
   private busy = false;
+  /** The folder new papers go in, once one has been chosen. */ private home: string | null = null;
+  private keep = el("div", "s-keep"); private go_ = button("act r-go", () => void this.go());
   /** `make` gives a sentence if it couldn't, or null if the person thought better of it. */
   constructor(private back: () => void, private make: (files: Map<string, string>, folder: string) => Promise<string | true | null>, private folders: () => boolean) {
     document.body.append(this.box);
@@ -30,7 +33,7 @@ export class Starter {
     if (!list.includes(this.on)) this.on = list[0];
     this.wall.replaceChildren(...groups.flatMap((g) => [el("h3", "", g), el("div", "shelf", ...list.filter((t) => t.group === g).map((t) => this.page(t)))]));
     this.box.replaceChildren(el("div", "map-in", el("header", "", el("div", "", el("h2", "", "Start a new paper"), el("p", "", "The finished pages, shown with example text.")), el("div", "map-do", button("act", () => { this.box.close(); this.back(); }, "Close"))), el("div", "lib-body", this.wall, this.side)));
-    this.tell(); this.box.showModal(); this.wall.querySelector<HTMLElement>("[aria-pressed=true]")?.focus();
+    this.said.textContent = ""; this.tell(); this.box.showModal(); void newHome().catch(() => null).then((h) => { this.home = h; this.where(); }); this.wall.querySelector<HTMLElement>("[aria-pressed=true]")?.focus();
   }
   private page(t: Template) {
     const i = el("img"); i.src = t.pages[0] ?? ""; i.alt = ""; i.decoding = "async";
@@ -39,20 +42,34 @@ export class Starter {
     b.ondblclick = () => this.title.focus();
     return b;
   }
-  private where() { this.said.className = "quiet"; this.said.textContent = this.folders() ? `Saved in a new folder called ${folderFor(this.title.value)}` : "Not in a file until you save it"; }
+  /** Says where the paper will be, and what the button does about it. */
+  private where() {
+    if (!this.folders()) { this.keep.replaceChildren(el("p", "quiet", "It isn’t in a file until you save it.")); this.go_.textContent = "Create the paper"; return; }
+    const name = folderFor(this.title.value), to = this.home?.includes("\\") ? "\\" : "/";
+    this.keep.replaceChildren(...(this.home ? [el("p", "quiet", "It will be saved in ", el("span", "path", `${this.home}${to}${name}`), " "), button("act", () => void this.pick(), "Use another folder…")] : [el("p", "quiet", `First choose a folder to keep your papers in, such as Documents. This paper gets its own folder inside it, called ${name}.`)]));
+    this.go_.textContent = this.home ? "Create the paper" : "Choose a folder and create the paper…";
+  }
+  private tells(t: string, bad = false) { this.said.className = bad ? "bad" : "quiet"; this.said.textContent = t; }
+  /** Asks which folder papers go in. False if none was chosen. */
+  private async pick(): Promise<boolean> {
+    this.tells("");
+    try { const h = await chooseHome(); if (h) this.home = h; this.where(); return !!h; } catch (e) { this.tells((e as Error).message, true); return false; }
+  }
   private tell() {
     const t = this.on, field = (name: string, i: HTMLInputElement) => el("label", "f lib-name", el("span", "", name), i);
     const pages = el("div", `proofs${t.pages.length > 1 ? " two" : ""}`, ...t.pages.map((p, n) => { const i = el("img"); i.src = p; i.alt = `${t.name}, ${n ? "inside page" : "first page"}`; return i; }));
     this.title.placeholder = t.sample;
-    this.side.replaceChildren(pages, el("p", "t-head", t.name), el("p", "about", t.about), field(t.title, this.title), field("Your name", this.author), el("label", "check", this.example, "Start with the example text"), button("act r-go", () => void this.go(), this.folders() ? "Choose where to keep it" : "Start writing"), this.said);
+    this.side.replaceChildren(pages, el("p", "t-head", t.name), el("p", "about", t.about), field(t.title, this.title), field("Your name", this.author), el("label", "check", this.example, "Start with the example text"), this.keep, this.go_, this.said);
     this.where();
   }
   private async go() {
     if (this.busy) return;
-    this.busy = true;
+    this.busy = true; this.tells("");
     try { localStorage.setItem("author", this.author.value.trim()); } catch { /* private window */ }
+    if (this.folders() && !this.home && !(await this.pick())) { this.busy = false; if (!this.said.textContent) this.tells("The paper wasn’t created, because no folder was chosen.", true); return; }
+    this.tells("Creating the paper…");
     const r = await this.make(start(this.on, { title: this.title.value, author: this.author.value, example: this.example.checked }), folderFor(this.title.value)).catch((e: Error) => e.message);
     this.busy = false;
-    if (r === true) { this.box.close(); this.back(); } else if (r) { this.said.className = "bad"; this.said.textContent = r; }
+    if (r === true) { this.box.close(); this.back(); } else this.tells(r ?? "The paper wasn’t created. The paper that is open still has changes that aren’t saved.", true);
   }
 }

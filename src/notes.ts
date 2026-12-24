@@ -29,8 +29,10 @@ export interface Note extends Wrap {
   /** On a line of its own. */ own: boolean;
   /** Inside a figure, table or equation, which is drawn whole. */ inside: boolean;
   /** Written with a command that prints, not a comment. */ command: boolean;
+  /** The start of the paragraph whose margin has its flag, or null if it is drawn as a line of its own. */ host: number | null;
+  /** Where its hidden lines begin, if they are out of sight. They end at `to`. */ fold: number | null;
 }
-export const TAGS: [tag: string, name: string, what: string][] = [["", "To do", "Anything else"], ["source", "Source", "Find a reference"], ["check", "Check", "Confirm a fact or number"], ["expand", "Expand", "Write more here"], ["reword", "Reword", "Say it better"], ["ask", "Ask", "A question for someone"]];
+export const TAGS: [tag: string, name: string, what: string][] = [["", "To do", "Anything else"], ["source", "Find a source", "Find a reference"], ["check", "Check a fact", "Confirm a fact or number"], ["expand", "Write more", "Write more here"], ["reword", "Reword", "Say it better"], ["ask", "Ask someone", "A question for someone"]];
 export const tagName = (t: string) => TAGS.find(([k]) => k === t)?.[1] ?? t[0].toUpperCase() + t.slice(1);
 const NAMES: Record<Kind, string> = { note: "Note", todo: "To do", aim: "Aim", edit: "Suggested edit" };
 
@@ -74,6 +76,20 @@ function locate(s: string, d: Doc, words: string, at: number): Span | null {
   return close ?? (flat(words).length >= 12 ? places(s, words, d.regions[regionAt(d, at)].from, near.from).at(-1) ?? null : null);
 }
 
+/** The paragraph beside which a note shows its flag. Null if there is only something drawn whole, or nothing, above it. */
+function hostOf(s: string, d: Doc, n: Note): number | null {
+  if (n.kind === "aim" || n.inside || n.command || n.from < d.bodyFrom) return null;
+  const drawn = (x: number) => d.objs.some((o) => o.block && o.dFrom <= x && x <= o.dTo) || d.hides.some((h) => h.block && h.from <= x && x <= h.to), up = (a: number) => lineStart(s, a - 1), remark = (a: number) => /^\s*%/.test(s.slice(a, lineEnd(s, a)));
+  const top = above(s, n.from, d.bodyFrom).from;
+  let a = lineStart(s, n.from);
+  if (n.own) do { if (a <= top) return null; a = up(a); } while (remark(a));
+  if (drawn(a) || drawn(lineEnd(s, a)) || !s.slice(a, lineEnd(s, a)).trim() || MARKS.test(s.slice(a, lineEnd(s, a)))) return null;
+  if (n.on) a = lineStart(s, n.on.from);
+  const first = (x: number) => /^\s*\\(item|begin|end|part|chapter|(sub)*section)\b/.test(s.slice(x, lineEnd(s, x)));
+  while (a > top && !first(a)) { const b = up(a); if (b < d.bodyFrom || drawn(b) || remark(b) || !s.slice(b, a).trim() || MARKS.test(s.slice(b, a)) || /^\s*\\(begin|end)\{/.test(s.slice(b, a))) break; a = b; }
+  return drawn(a) ? null : a;
+}
+
 const cache = new WeakMap<Doc, { s: string; list: Note[] }>();
 export function readNotes(s: string, d: Doc): Note[] {
   const had = cache.get(d);
@@ -84,7 +100,7 @@ export function readNotes(s: string, d: Doc): Note[] {
     const end = lineEnd(s, from), h = head(s.slice(from, end));
     if (!h) return;
     const own = !s.slice(lineStart(s, from), from).trim();
-    const n: Note = { from, open: from + h.size, close: end, to: end, style: "plain", region: regionAt(d, from), kind: h.kind, label: h.kind === "todo" ? tagName(h.tag) : NAMES[h.kind], tag: h.tag, done: h.done, by: h.by, text: s.slice(from + h.size, end).trim(), quote: null, now: null, replies: [], on: null, own, inside, command: false };
+    const n: Note = { from, open: from + h.size, close: end, to: end, style: "plain", region: regionAt(d, from), kind: h.kind, label: h.kind === "todo" ? tagName(h.tag) : NAMES[h.kind], tag: h.tag, done: h.done, by: h.by, text: s.slice(from + h.size, end).trim(), quote: null, now: null, replies: [], on: null, own, inside, command: false, host: null, fold: null };
     let was: string | null = null;
     if (own) for (let p = end + 1; p < s.length; ) {
       const e = lineEnd(s, p), m = UNDER.exec(s.slice(p, e));
@@ -95,6 +111,9 @@ export function readNotes(s: string, d: Doc): Note[] {
     }
     if (n.kind === "edit") { n.quote = was; if (was !== null) n.now ??= ""; }
     if (n.quote && !inside && from >= d.bodyFrom) n.on = locate(s, d, n.quote, from);
+    n.host = hostOf(s, d, n);
+    if (n.host !== null || drawnIn(n)) n.fold = own ? (lineStart(s, from) || null) && lineStart(s, from) - 1 : from - /[ \t]*$/.exec(s.slice(lineStart(s, from), from))![0].length;
+    if (n.fold === null) n.host = null;
     out.push(n);
   };
   for (const c of d.comments) read(c.from, false);
@@ -128,7 +147,7 @@ function commands(s: string, d: Doc): Note[] {
     if (second < 0) continue;
     const change = name === "added" || name === "deleted" || name === "replaced", o = d.objs.find((x) => x.block && x.kind !== "preamble" && x.from <= from && from < x.to);
     const kind: Kind = change ? "edit" : "todo", why = change ? /\bcomment\s*=\s*\{([^}]*)\}/.exec(m[2] ?? "")?.[1] ?? "" : arg.trim();
-    out.push({ from, open: a + 1, close: b - 1, to: second, style: "plain", region: regionAt(d, from), kind, label: change ? NAMES.edit : "To do", tag: "", done: false, by: people.get(name) ?? id, text: why, quote: name === "added" ? "" : name === "deleted" ? arg : name === "replaced" ? s.slice(b + 1, second - 1) : null, now: change ? (name === "deleted" ? "" : arg) : null, replies: [], on: change ? { from, to: second } : null, own: false, inside: !!o, command: true });
+    out.push({ from, open: a + 1, close: b - 1, to: second, style: "plain", region: regionAt(d, from), kind, label: change ? NAMES.edit : "To do", tag: "", done: false, by: people.get(name) ?? id, text: why, quote: name === "added" ? "" : name === "deleted" ? arg : name === "replaced" ? s.slice(b + 1, second - 1) : null, now: change ? (name === "deleted" ? "" : arg) : null, replies: [], on: change ? { from, to: second } : null, own: false, inside: !!o, command: true, host: null, fold: null });
     re.lastIndex = second;
   }
   return out;
@@ -164,6 +183,10 @@ export function wordsAt(s: string, d: Doc, from: number, to: number): Span | nul
   if (gap) to = from + gap.index;
   const trim = () => { while (from < to && /\s/.test(s[from])) from++; while (to > from && /\s/.test(s[to - 1])) to--; };
   trim();
+  // Half a word is never what is meant.
+  const letter = (x: number) => /[\p{L}\p{N}]/u.test(s[x] ?? ""), inside = (x: number) => letter(x - 1) && letter(x) && !/\\[a-zA-Z]*$/.test(s.slice(Math.max(0, x - 30), x));
+  while (from > a0 && inside(from)) from--;
+  while (to < stop && inside(to)) to++;
   for (let again = true; again; ) {
     again = false;
     for (const w of [...d.wraps, ...d.objs.filter((o) => !o.block), ...d.hides.filter((h) => !h.block), ...d.code] as (Span | Wrap)[]) if (w.from < to && w.to > from && !(from <= w.from && w.to <= to)) {
@@ -253,10 +276,10 @@ export function quieten(s: string, d: Doc, n: Note): Change[] {
   return [gone, add].sort((x, y) => x.from - y.from);
 }
 /** Whether typing here would go into the lines hidden under a note. Gives the place it should go instead. */
-export function outOf(list: Note[], s: string, at: number): number {
+export function outOf(list: Note[], at: number): number {
   for (let again = true; again; ) {
     again = false;
-    for (const n of list) if (!n.command && !n.inside) { const a = drawnIn(n) ? Math.max(0, lineStart(s, n.from) - 1) : n.close; if (n.to > a && at > a && at <= n.to) { at = a; again = true; } }
+    for (const n of list) if (!n.command && !n.inside) { const a = n.fold ?? n.close; if (n.to > a && at > a && at <= n.to) { at = a; again = true; } }
   }
   return at;
 }

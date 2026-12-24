@@ -46,7 +46,7 @@ export class PaperMenu extends Sheet {
   }
 }
 
-export interface Looks { theme: string; size: number; fade: boolean; contrast: boolean; para: boolean; steady: boolean; count: boolean; abstract: boolean; refs: boolean; spell: Speech }
+export interface Looks { theme: string; size: number; fade: boolean; contrast: boolean; para: boolean; steady: boolean; count: boolean; abstract: boolean; refs: boolean; spell: Speech; correct: boolean }
 export class LookSheet extends Sheet {
   constructor(back: () => void, private get: () => Looks, private set: (s: Partial<Looks>) => void) { super("look", "Settings", back); }
   show(from: HTMLElement | null) { if (this.box.open) return; this.draw(); this.hang(from); this.box.querySelector<HTMLElement>("[aria-checked=true]")?.focus(); }
@@ -67,26 +67,8 @@ export class LookSheet extends Sheet {
       one("Current line", [["Stays at one height", { steady: true }, s.steady], ["Moves down the page", { steady: false }, !s.steady]]),
       one("Word count", [["Shown", { count: true }, s.count], ["Hidden", { count: false }, !s.count]]),
       one("Spelling", [["Match the paper", { spell: "auto" }, s.spell === "auto"], ["British", { spell: "british" }, s.spell === "british"], ["American", { spell: "american" }, s.spell === "american"], ["Off", { spell: "off" }, s.spell === "off"]]),
+      one("Correct slips as you type", [["On", { correct: true }, s.correct], ["Off", { correct: false }, !s.correct]]),
       el("p", "l-end", button("act", () => this.shut(), "Done")));
-  }
-}
-
-export interface Parcel { name: string; has: string[]; /** Things to put right first. */ warn: string[]; notes: number; send(withNotes: boolean): Promise<string | null>; show(path: string): void }
-/** The files a journal asks for. */
-export class SendSheet extends Sheet {
-  constructor(back: () => void) { super("ask send", "Send the paper", back); }
-  show(p: Parcel) {
-    if (this.box.open) return;
-    const drop = el("input"), said = el("p", "quiet"); drop.type = "checkbox"; drop.checked = true; said.setAttribute("role", "status");
-    const go = button("act r-go", () => void (async () => {
-      go.disabled = true; said.textContent = "Packing…"; said.className = "quiet";
-      try { const at = await p.send(!drop.checked); said.replaceChildren(...(at ? [`Saved as ${at.split(/[\\/]/).pop()} `, button("act", () => p.show(at), "Show in folder")] : [])); } catch (e) { said.textContent = (e as Error).message; said.className = "bad"; }
-      go.disabled = false;
-    })(), "Save the files…");
-    this.box.replaceChildren(el("h2", "", "Send it to a journal"), el("p", "", "Journals and arXiv ask for the files behind the paper. This packs the files your paper uses into one .zip:"), el("ul", "", ...p.has.map((t) => el("li", "", t))),
-      ...(p.warn.length ? [el("p", "s-warn", "Check before you send:"), el("ul", "s-warn", ...p.warn.map((t) => el("li", "", t)))] : []),
-      ...(p.notes ? [el("label", "check", drop, `Leave out ${p.notes === 1 ? "the task or note" : `the ${p.notes} tasks and notes`} kept in the paper`)] : []), said, el("div", "ask-do", go, button("act", () => this.shut(), "Close")));
-    this.hang(null); go.focus();
   }
 }
 

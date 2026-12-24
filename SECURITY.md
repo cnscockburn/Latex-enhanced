@@ -8,7 +8,7 @@ The app opens papers other people wrote, runs LaTeX and git on them, and can wri
 
 ## Trust
 
-A folder can contain code. None of it runs until you trust the folder, in a Windows dialog that the page can't answer. Papers you start in the app are trusted from the beginning. The list is in `%APPDATA%\io.github.cnscockburn.latex-enhanced\trusted.json`; delete a line to stop trusting a folder.
+A folder can contain code. None of it runs until you trust the folder, in a Windows dialog that the page can't answer. That includes papers you start in the app; its templates need nothing that asks. The list is in `%APPDATA%\io.github.cnscockburn.latex-enhanced\trusted.json`; delete a line to stop trusting a folder.
 
 It asks only for:
 

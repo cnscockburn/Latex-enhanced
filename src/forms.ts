@@ -10,7 +10,7 @@ import { isNumber } from "./paste";
 import { picture as thumb } from "./images";
 import { readPics, setPics, type Pic } from "./pictures";
 import { Points } from "./points";
-import { addSeries, axisOption, dropSeries, formula, pairsOf, readPlot, seriesOption, setBody, setLegend, setPairs, type Plot } from "./plot";
+import { addSeries, axisOption, dropSeries, formula, marks, pairsOf, readPlot, seriesOption, setBody, setLegend, setPairs, type Plot, type Side } from "./plot";
 import { el, math } from "./render";
 import { find, GROUPS, type Symbol } from "./symbols";
 
@@ -250,29 +250,48 @@ export class GraphForm implements Form {
   private lines = el("div", "series");
   private syncs: ((p: Plot, s: string) => void)[] = [];
   private shape = "";
-  private range = el("input");
-  private far = el("span");
-  private grid = check("Grid lines", (yes) => this.put(axisOption(this.host.src(), "grid", yes ? "major" : "none")));
+  private grid = check("Draw grid lines behind the graph", (yes) => this.put(axisOption(this.host.src(), "grid", yes ? "major" : "none")));
   private axes;
   constructor(private host: Host) {
     this.caption = captionSpan(host.src()) ? caption(host, "What the graph shows") : null;
-    const label = (name: string, key: "xlabel" | "ylabel") => field(name, () => words(readPlot(host.src())?.[key] ?? ""), (t) => this.put(axisOption(host.src(), key, t.trim() ? `{${latex(t)}}` : null)), "half");
-    this.axes = [label("Horizontal axis", "xlabel"), label("Vertical axis", "ylabel")];
-    this.range.type = "range"; this.range.oninput = () => this.put(axisOption(host.src(), "xmax", this.range.value));
+    this.axes = [this.axis("x", "Horizontal axis"), this.axis("y", "Vertical axis")];
     const add = (coords: boolean) => () => { this.put(addSeries(host.src(), coords)); this.sync(); [...this.lines.querySelectorAll<HTMLElement>(".line")].at(-1)?.querySelector<HTMLElement>(".points input, .body textarea")?.focus({ preventScroll: true }); };
-    this.dom.append(...(this.caption ? [row("Caption", this.caption.dom)] : []), el("div", "pair", ...this.axes.map((a) => a.dom)), this.lines, el("p", "adds", act("Add points", add(true)), act("Add a formula", add(false))), el("label", "p-row", this.far, this.range), this.grid.dom);
+    this.dom.append(...(this.caption ? [row("Caption", this.caption.dom)] : []), ...this.axes.map((a) => a.dom), el("p", "p-note", "Leave a number empty to fit the data."), this.grid.dom, el("h3", "g-head", "What is drawn"), this.lines, el("p", "adds", act("Add points", add(true)), act("Add a formula", add(false))));
     undoKeys(this.dom, host, () => this.sync());
     this.sync();
   }
   private put(s: string) { if (s !== this.host.src()) { this.host.put(s, "input.control"); this.sync(); } }
+  /** Everything about one axis: its name, where it starts and ends, how often it has a number, and its scale. */
+  private axis(k: Side, title: string) {
+    const host = this.host, now = () => readPlot(host.src()), bad = el("p", "p-note"), num = (t: string) => t.trim().replace("−", "-"), tidy = (v: number) => String(Number(v.toPrecision(4)));
+    const label = field("Name", () => words(now()?.[`${k}label`] ?? ""), (t) => this.put(axisOption(host.src(), `${k}label`, t.trim() ? `{${latex(t)}}` : null)));
+    const say = (t: string) => { bad.textContent = t; bad.classList.toggle("bad", !!t); };
+    const number = (name: string, key: "min" | "max" | "step", option: string) => field(name, () => now()?.set[k][key] ?? "", (raw) => {
+      const t = num(raw), v = Number(t), p = now();
+      if (!t) { say(""); this.put(axisOption(host.src(), option, null)); return; }
+      if (!p || !Number.isFinite(v)) { say(`“${raw.trim()}” isn’t a number.`); return; }
+      const lo = key === "min" ? v : p[`${k}min`], hi = key === "max" ? v : p[`${k}max`];
+      if (key === "step" ? v <= 0 : lo >= hi) { say(key === "step" ? "The step has to be more than zero." : "The axis has to end at a larger number than it starts."); return; }
+      if (key === "min" && v <= 0 && p.set[k].log) { say("A logarithmic axis has to start above zero."); return; }
+      say(""); this.put(axisOption(host.src(), option, t));
+    });
+    const from = number("From", "min", `${k}min`), to = number("To", "max", `${k}max`), step = number("A number every", "step", `${k}tick distance`);
+    const kinds = ([["Even", false, "Equal distances are equal amounts"], ["Logarithmic", true, "Each step along the axis is ten times the one before"]] as const).map(([name, log, why]) => { const b = el("button", "", name); b.type = "button"; b.title = why; b.setAttribute("role", "radio"); b.onclick = () => { let s = axisOption(host.src(), `${k}mode`, log ? "log" : null); if (log && Number(now()?.set[k].min || 1) <= 0) s = axisOption(s, `${k}min`, null); if (readPlot(s)) { say(""); this.put(s); } else say("A logarithmic axis needs values above zero."); }; return { b, log }; });
+    const seg = el("div", "seg", ...kinds.map((x) => x.b)); seg.setAttribute("role", "radiogroup"); seg.setAttribute("aria-label", `${title}: spacing`);
+    seg.onkeydown = (e) => { if (/^Arrow/.test(e.key)) { e.preventDefault(); const o = kinds.find((x) => x.b !== document.activeElement)!.b; o.click(); o.focus(); } };
+    const dom = el("fieldset", "axis", el("legend", "", title), label.dom, el("div", "g-nums", from.dom, to.dom, step.dom), el("div", "g-scale", el("span", "", "Spacing"), seg), bad);
+    return { dom, sync: () => {
+      const p = now(); if (!p) return;
+      for (const f of [label, from, to, step]) f.sync();
+      from.i.placeholder = tidy(p[`${k}min`]); to.i.placeholder = tidy(p[`${k}max`]);
+      const at = marks(p[`${k}min`], p[`${k}max`], p.set[k]); step.i.placeholder = p.set[k].list ? "Listed" : at.length > 1 ? tidy(at[1] - at[0]) : ""; step.dom.hidden = p.set[k].log;
+      for (const x of kinds) { x.b.setAttribute("aria-checked", String(x.log === p.set[k].log)); x.b.tabIndex = x.log === p.set[k].log ? 0 : -1; }
+    } };
+  }
   sync() {
     const s = this.host.src(), p = readPlot(s);
     if (!p || (this.caption && !this.caption.sync())) return false;
     this.axes.forEach((a) => a.sync());
-    const step = Number((10 ** Math.floor(Math.log10(((p.dataMax - p.dataMin) || 1) / 10))).toPrecision(3));
-    this.range.min = String(Number((p.xmin + step).toPrecision(6))); this.range.max = String(Math.max(p.dataMax, p.xmax)); this.range.step = String(step); this.range.value = String(p.xmax);
-    this.far.textContent = `Up to ${Number(p.xmax.toPrecision(6))}`;
-    this.range.setAttribute("aria-label", `Right-hand end of the horizontal axis${p.xlabel ? `, ${words(p.xlabel)}` : ""}`);
     this.grid.i.checked = p.grid;
     const shape = p.series.map((q) => (q.coords ? "c" : "f")).join("");
     if (shape !== this.shape) { this.shape = shape; this.syncs = []; this.lines.replaceChildren(...p.series.map((_, k) => this.line(k, p.series.length > 1))); }
@@ -294,8 +313,8 @@ export class GraphForm implements Form {
   }
   private line(k: number, more: boolean): HTMLElement {
     const host = this.host, now = () => readPlot(host.src())?.series[k], coords = !!now()?.coords, key = el("span", `swatch c${Math.min(k, 3)}`), bad = el("p", "p-note");
-    const name = field("Name", () => words(now()?.name ?? ""), (t) => this.put(setLegend(host.src(), k, latex(t))), "half");
-    const show = check("Show", (yes) => this.put(seriesOption(host.src(), k, "draw", yes ? null : "none"))), join = check("Join the points", (yes) => this.put(seriesOption(host.src(), k, "only marks", yes ? null : "")));
+    const name = field("Name, printed beside it", () => words(now()?.name ?? ""), (t) => this.put(setLegend(host.src(), k, latex(t))), "half");
+    const show = check("Show it in the graph", (yes) => this.put(seriesOption(host.src(), k, "draw", yes ? null : "none"))), join = check("Join the points with a line", (yes) => this.put(seriesOption(host.src(), k, "only marks", yes ? null : "")));
     const body = el("textarea"), points = new Points((w) => this.put(setPairs(host.src(), k, w)), (rows) => this.columns(k, rows)), hold = (t: string) => { bad.textContent = t; bad.classList.toggle("bad", !!t); };
     body.rows = 1; body.spellcheck = false;
     const box = el("section", "line", el("div", "line-top", key, name.dom, ...(more ? [act("Remove", () => this.put(dropSeries(host.src(), k)))] : [])));
@@ -303,9 +322,9 @@ export class GraphForm implements Form {
       box.append(points.dom);
       this.syncs.push((p, s) => points.set(pairsOf(s, p.series[k]).map((x) => [x.x, x.y]), words(p.xlabel ?? "") || "x", words(p.ylabel ?? "") || "y"));
     } else {
-      const range = field("Range", () => (now()?.domain ?? "").replace(":", " to "), (t) => { const m = /^\s*(-?[\d.]+)\s*(?:to|:|–)\s*(-?[\d.]+)\s*$/.exec(t); if (m && Number(m[1]) < Number(m[2])) this.put(seriesOption(host.src(), k, "domain", `${m[1]}:${m[2]}`)); }, "half");
+      const range = field("For x from", () => (now()?.domain ?? "").replace(":", " to "), (t) => { const m = /^\s*(-?[\d.]+)\s*(?:to|:|–)\s*(-?[\d.]+)\s*$/.exec(t); if (m && Number(m[1]) < Number(m[2])) this.put(seriesOption(host.src(), k, "domain", `${m[1]}:${m[2]}`)); }, "half");
       body.oninput = () => { const f = formula(body.value); hold(f ? (/sin|cos|tan/.test(body.value) ? "Angles are in degrees." : "") : "Couldn’t read this formula. Try x^2 / 10"); bad.classList.toggle("bad", !f); if (f) this.put(setBody(host.src(), k, body.value.trim())); };
-      box.append(el("div", "pair", el("label", "f body half", el("span", "", "Formula in x"), body), range.dom));
+      box.append(el("div", "pair", el("label", "f body half", el("span", "", "Formula, using x"), body), range.dom));
       this.syncs.push((p, s) => { const q = p.series[k]; if (document.activeElement !== body) { body.value = s.slice(q.body.from, q.body.to).trim(); hold(""); } range.sync(); });
     }
     box.append(bad, el("div", "checks", show.dom, ...(coords ? [join.dom] : [])));

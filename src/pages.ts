@@ -28,6 +28,7 @@ export class Pages {
   readonly dom = el("section");
   open = false; full = false; busy = false;
   problems: Problem[] = [];
+  /** How many problems are listed: the one number shown anywhere. */ trouble = 0;
   count = 0;
   private news = el("p", "pg-news");
   private bar = el("div", "pg-do");
@@ -43,7 +44,7 @@ export class Pages {
   /** The text these pages were made from. */ private from = new Map<string, string>();
   private run: Promise<void> = Promise.resolve(); private saving = false; private good = false; private old_ = false; private quiet = 0; private again = false; private stale = false; private turn = 0; private wait = 0; private clock = 0; private miktex = false; 
   private seen = new IntersectionObserver((es) => { for (const e of es) { const l = this.leaves.find((x) => x.dom === e.target); if (l) { if (e.isIntersecting) void this.draw(l); else if (l.drawn && Math.abs(e.boundingClientRect.top) > innerHeight * 6) { l.dom.querySelector("canvas")?.remove(); l.drawn = 0; } } } }, { root: this.roll, rootMargin: "900px 0px" });
-  constructor(private x: { desk(): Desk | null; /** Saves first. False if it couldn't. */ save(): Promise<boolean>; go(path: string, line: number, near: string): void; changed(): void; keep(): void; send(): void; narrow(): boolean }) {
+  constructor(private x: { desk(): Desk | null; /** Saves first. False if it couldn't. */ save(): Promise<boolean>; go(path: string, line: number, near: string): void; changed(): void; send(): void; narrow(): boolean }) {
     this.dom.id = "pages"; this.dom.setAttribute("aria-label", "PDF preview"); this.dom.hidden = true;
     this.news.setAttribute("role", "status"); this.roll.tabIndex = 0; this.roll.setAttribute("aria-label", "Pages. Click a line to go to it in the text."); this.mark.setAttribute("aria-hidden", "true");
     this.dom.append(el("header", "", el("div", "pg-say", this.news, this.look), this.bar), el("div", "pg-line"), this.stage);
@@ -71,14 +72,14 @@ export class Pages {
     if (!same) await this.make();
     return !!this.good && this.count > 0;
   }
-  /** A picture or something else beside the text has changed. */
   /** What LaTeX had to say about the paper as it is now, or null if it hasn't been asked. */
   get verdict(): Problem[] | null { return (this.good || this.problems.length) && !this.stale && !this.old_ && !this.busy ? this.problems : null; }
+  /** A picture or something else beside the text has changed. */
   aged() { this.old_ = true; if (this.open) void this.make(); }
   /** Another paper has been opened. */
   fresh() {
-    this.turn++; this.leaves = []; this.links = null; this.problems = []; this.count = 0; this.from.clear(); this.stale = false; this.good = false; this.roll.replaceChildren(); this.list.replaceChildren(); this.list.hidden = this.look.hidden = true; this.known = ""; this.news.textContent = "";
-    void this.task?.destroy(); this.task = null;
+    this.turn++; this.leaves = []; this.links = null; this.problems = []; this.trouble = 0; this.count = 0; this.from.clear(); this.stale = false; this.good = false; this.roll.replaceChildren(); this.list.replaceChildren(); this.list.hidden = this.look.hidden = true; this.known = ""; this.news.textContent = "";
+    void this.task?.destroy(); this.task = null; this.x.changed();
     if (this.open) void (async () => { await this.old(); await this.make(); })();
   }
   saved() { if (this.open && !this.saving) void this.make(); }
@@ -140,7 +141,7 @@ export class Pages {
   private tell() { if (this.busy || this.dom.classList.contains("none-here")) return; this.news.textContent = !this.count ? (this.problems.length ? "No PDF yet" : "") : !this.good ? `${many(this.count, "page")}, from the last successful run` : this.stale ? `${many(this.count, "page")}. Save to update` : many(this.count, "page"); }
   private tools() {
     this.bar.replaceChildren(...(this.busy ? [button("act pg-stop", () => this.x.desk()?.press.stop(), "Stop")] : []),
-      ...(this.count ? [button("act", () => this.x.keep(), "Save the PDF"), button("act", () => this.x.send(), "Send")] : []),
+      ...(this.count ? [button("act", () => this.x.send(), "Export")] : []),
       ...(this.x.narrow() ? [] : [button("act", () => this.size(!this.full), this.full ? "Beside the text" : "Full size")]), button("act", () => this.close(), "Close"));
   }
   private none() {
@@ -148,6 +149,8 @@ export class Pages {
     const link = (t: string, to: string) => { const a = el("a", "act", t); a.href = to; a.target = "_blank"; a.rel = "noreferrer"; return a; };
     this.roll.replaceChildren(el("div", "pg-none", el("h2", "", "LaTeX isn’t on this computer yet"), el("p", "", "It is the free program that turns your paper into a PDF. Install it once, then come back here. You can write without it."), el("p", "", link("Get MiKTeX", "https://miktex.org/download"), " A small download that installs packages as papers need them."), el("p", "", link("Get TeX Live", "https://tug.org/texlive/windows.html"), " A large download that includes every package."), button("act r-go", () => { this.dom.classList.remove("none-here"); this.roll.replaceChildren(el("div", "leaf-pg blank")); void this.make(); }, "Check again")));
   }
+  /** Shows the list of problems, if there are any. */
+  list_() { if (this.trouble) this.unfold(true); }
   private unfold(open: boolean) { this.list.hidden = !open; this.look.setAttribute("aria-expanded", String(open)); }
   /** The problems, worst first, in a sheet that hangs over the pages. Each missing label or reference is listed once, with every place that asks for it. */
   private show_() {
@@ -168,7 +171,7 @@ export class Pages {
     const ask = stop.filter((p) => p.trust), trusting = ask.length ? [el("p", "pg-get", button("act r-go", () => void d?.press.trust().then((yes) => { if (yes) void this.make(); }), "Trust this folder…"), el("span", "quiet", "Only do this if you made the paper or know who did."))] : [];
     this.list.replaceChildren(...part("Needs permission", [...ask.map((p) => row("stop", p.say, [])), ...trusting]), ...part("Not installed", [...need.map((p) => row("need", p.say, [])), ...get]), ...part("Errors", stop.filter((p) => !p.trust).map((p) => row("stop", p.say, [p]))), ...gaps.flat(), ...part("Lines that run into the margin", look.map((p) => row("look", `By ${p.over} mm`, [p]))));
     const n = this.list.querySelectorAll(".pg-row").length, hard = [...need, ...stop].map((p) => `${p.say}${p.path}`).join("|");
-    this.look.hidden = !n; this.look.textContent = `${many(n, "issue")}`; this.look.classList.toggle("bad", !!hard);
+    this.trouble = n; this.look.hidden = !n; this.look.textContent = many(n, "problem"); this.look.classList.toggle("bad", !!hard);
     this.unfold(!!n && ((!!hard && hard !== this.known) || !this.list.hidden)); this.known = hard;
   }
   // --- the pages themselves ---

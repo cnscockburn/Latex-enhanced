@@ -18,12 +18,14 @@ import { Starter } from "./starter";
 import { firstGap } from "./templates";
 import { appShelf, asked, beforeClose, dress, inApp, openSaved, saveZip } from "./native";
 import { styles, withoutNotes, zip } from "./bundle";
-import { CountSheet, LookSheet, PaperMenu, SendSheet, type Row, type Tally } from "./menu";
+import { CountSheet, LookSheet, PaperMenu, type Row, type Tally } from "./menu";
 import { Find, found } from "./find";
 import { lit, Tasks } from "./tasks";
 import { browserShelf, differs, Keeper, offer, readCopy } from "./spare";
 import { dropWord, howMany, nextSlip, openAt, ownWords, speak, speaking, spelling, useWords, type Speech } from "./spell";
 import { Pages } from "./pages";
+import { Exporter, type ExportDesk, type Parcel } from "./exporter";
+import { SelBar } from "./selbar";
 import { engineOf } from "./texlog";
 import { Versions, type Desk } from "./versions";
 import { needsTrust, since, type Version } from "./git";
@@ -39,6 +41,7 @@ import { peek } from "./peek";
 import { reference } from "./bib";
 import { countWords, survey } from "./survey";
 import { typing } from "./typing";
+import { correcting } from "./correct";
 import { passageAt } from "./trace";
 import { add, headingAt, linked, move, nameFor, pathFor, placeOf, split, supply, takeOut, type Spot } from "./arrange";
 import { slug, unique } from "./elements";
@@ -50,10 +53,10 @@ import sample from "./sample.tex?raw";
 
 const countEl = document.querySelector<HTMLElement>("#count")!;
 const page = document.querySelector<HTMLElement>("#page")!, margin = document.querySelector<HTMLElement>("#margin")!;
-const nav = document.querySelector<HTMLElement>("#outline")!, dot = document.querySelector<HTMLElement>("#dot")!, hereEl = document.querySelector<HTMLElement>("#here")!, notice = document.querySelector<HTMLElement>("#notice")!, nameEl = document.querySelector<HTMLElement>("#name")!, note = document.querySelector<HTMLElement>("#status")!;
+const nav = document.querySelector<HTMLElement>("#outline")!, saveEl = document.querySelector<HTMLButtonElement>("#save")!, hereEl = document.querySelector<HTMLElement>("#here")!, notice = document.querySelector<HTMLElement>("#notice")!, nameEl = document.querySelector<HTMLElement>("#name")!, note = document.querySelector<HTMLElement>("#status")!;
 
 // --- settings ---
-const defaults = { theme: "auto", size: 19, fade: true, contrast: false, para: false, steady: true, count: true, abstract: true, refs: false, spell: "auto" as Speech };
+const defaults = { theme: "auto", size: 19, fade: true, contrast: false, para: false, steady: true, count: true, abstract: true, refs: false, spell: "auto" as Speech, correct: true };
 let settings = defaults;
 try { settings = { ...defaults, ...JSON.parse(localStorage.getItem("settings") ?? "{}") }; } catch { /* use defaults */ }
 const dark = matchMedia("(prefers-color-scheme: dark)");
@@ -79,10 +82,17 @@ let savedDoc = "", dirty = false, hush = 0;
 function say(t: string, bad = false) {
   note.textContent = t; note.classList.toggle("bad", bad); note.classList.toggle("on", !!t);
   clearTimeout(hush);
-  if (!bad && t) hush = window.setTimeout(() => note.classList.remove("on"), 2000);
+  if (!bad && t) hush = window.setTimeout(() => note.classList.remove("on"), 4000);
+}
+/** The button beside the paper's name says whether it is saved, and saves it. */
+let saving = false, failed = false;
+function showSave() {
+  const done = !dirty && !!(paper.place || paper.handle);
+  saveEl.textContent = saving ? "Saving…" : failed && dirty ? "Not saved. Try again" : done ? "Saved" : "Save";
+  saveEl.className = saving ? "" : failed && dirty ? "bad" : done ? "done" : "want"; saveEl.disabled = saving;
 }
 function showDirty(now: boolean) {
-  dirty = now; dot.hidden = !now;
+  dirty = now; if (!now) failed = false; showSave();
   document.querySelector("#paper")!.setAttribute("aria-label", `${paper.root}${now ? ", not saved" : ""}. Paper menu`);
 }
 /** Checks spelling in the language that was chosen, or that the paper says it is in. */
@@ -154,7 +164,7 @@ async function load(root: string, bytes: Uint8Array, place: Place | null, handle
   await prepare(p.doc, state.field(model).doc.graphics);
   view.setState(state); useWords(place ? idOf(place, root) : root); talk(); finder.again(); tasks.use(place ? idOf(place, root) : root);
   nameEl.textContent = document.title = root.split("/").pop()!;
-  showDirty(false); say("");
+  showDirty(false); say(""); versions.leave();
   notice.hidden = !p.missing.length && !!place || !p.missing.length && !/\\includegraphics/.test(p.doc);
   if (!notice.hidden) {
     if (place) notice.textContent = `Not found in ${place.name}: ${p.missing.join(", ")}.`;
@@ -167,6 +177,7 @@ async function load(root: string, bytes: Uint8Array, place: Place | null, handle
   scrollTo(0, 0);
   { const w = words(); begun = w.body + w.abstract; }
   refresh(true); tally();
+  lefts();
   if (place) void Promise.resolve(remember(place, root)).catch(() => {});
   drawn = true; dressUp(); pages.fresh(); looked = 0; void newsOf(true);
   keeper.use(shelfOf(paper)); void recover().catch((e) => say(`The recovery copy couldn’t be read: ${(e as Error).message}`, true));
@@ -199,7 +210,6 @@ async function newPaper(files: Map<string, string>, folder: string): Promise<str
   const enc = new TextEncoder(), root = "main.tex";
   if (!canMake()) { await load(root, enc.encode(files.get(root)!), null); savedDoc = ""; showDirty(true); begin(); return true; }
   const place = await newFolder(folder);
-  if (!place) return null;
   for (const [p, t] of files) if (!(await place.add!(p, enc.encode(t)))) return `There is already a file called ${p} there`;
   await load(root, (await place.read(root))!, place);
   begin();
@@ -235,13 +245,18 @@ async function openRecent(r: Recent) {
   await load(r.root, bytes, place);
 }
 async function saveFile(as = false) {
+  if (saving) return;
+  saving = true; showSave();
+  try { await saveIt(as); } finally { saving = false; showSave(); }
+}
+async function saveIt(as: boolean) {
   try {
     const list = changed(), format = (p: string) => paper.parts.get(p)?.format ?? plain;
     if (as || !paper.place) {
       const text = takeApart(paper.root, view.state.doc.toString()).get(paper.root)!;
-      if (!as && !list.length && paper.handle) { say("Saved"); return; }
+      if (!as && !list.length && paper.handle) { say(`${paper.root} is already saved`); return; }
       const r = await save(encode(text, format(paper.root)), paper.root.split("/").pop()!, paper.handle, as);
-      if (!r) return;
+      if (!r) { say(as && !dirty ? "" : "Not saved, because no file was chosen", true); return; }
       if (paper.place) { say(`Saved a copy of ${paper.root}`); return; }
       paper.parts.set(r.name, { text, format: format(paper.root) });
       paper = { ...paper, root: r.name, handle: r.handle, place: r.place ?? null };
@@ -251,7 +266,7 @@ async function saveFile(as = false) {
     } else {
       const place = paper.place, stale: string[] = [];
       for (const [p] of list) if (await place.stale(p)) stale.push(p);
-      if (stale.length && (await ask("Replace the newer version?", `${stale.join(", ")} changed outside this editor since you opened it. Saving puts your version in its place.`, [["stop", "Don’t save"], ["mine", "Replace"]])) !== "mine") return;
+      if (stale.length && (await ask("Replace the newer version?", `${stale.join(", ")} changed outside this editor since you opened it. Saving puts your version in its place.`, [["stop", "Don’t save"], ["mine", "Replace"]])) !== "mine") { failed = true; say("Not saved. The newer version on disk was kept.", true); return; }
       for (const [p, text] of list) {
         const b = encode(text, format(p));
         if (!place.write) download(b, p);
@@ -264,10 +279,10 @@ async function saveFile(as = false) {
     showDirty(false);
     void keeper.drop(); keeper.use(shelfOf(paper));
     await settleNames().catch(() => {});
-    const done = list.length > 1 ? `Saved ${list.length} files` : "Saved";
+    const at = paper.place ? ` in ${paper.place.name}` : "", done = list.length > 1 ? `Saved ${list.length} files${at}` : list.length || as ? `Saved ${(list[0]?.[0] ?? paper.root).split("/").pop()}${at}` : `Nothing has changed since ${paper.root.split("/").pop()} was last saved`;
     say(done); map.again(done);
     pages.saved();
-  } catch (e) { const no = `Not saved: ${(e as Error).message}`; say(no, true); map.again(no); }
+  } catch (e) { const no = `Not saved: ${(e as Error).message}`; failed = true; say(no, true); map.again(no); }
 }
 addEventListener("beforeunload", (e) => { if (dirty && !inApp) e.preventDefault(); });
 beforeClose(leave);
@@ -307,8 +322,9 @@ function tally() {
   countEl.setAttribute("aria-label", `Word count. ${at ? `This section ${num(at.n)}, ` : ""}whole paper ${num(t.total)}`); countEl.title = "Word count. Click to choose what’s included.";
 }
 const count = () => { if (!counting) counting = window.setTimeout(tally, 350); };
-const all = [EditorView.domEventHandlers({ contextmenu: (e, v) => openAt(v, e) }), spelling, adding, typing(() => adder.mention()), paragraph, found, lit, extensions(), EditorView.updateListener.of((u) => {
+const all = [EditorView.domEventHandlers({ contextmenu: (e, v) => openAt(v, e) }), spelling, adding, typing(() => adder.mention()), correcting(() => settings.correct), paragraph, found, lit, extensions(), EditorView.updateListener.of((u) => {
   if (u.docChanged || u.selectionSet) tasks.changed(u);
+  selbar.changed(u); if (u.docChanged) lefts();
   if (u.docChanged) { markDirty(); finder.changed(u.changes); }
   if (u.docChanged) { pinned = null; if (u.view.hasFocus) page.classList.add("writing"); count(); if (settings.steady && u.view.hasFocus && u.transactions.some((t) => t.isUserEvent("input"))) steady(); }
   if (u.selectionSet || u.docChanged) { touched ||= u.view.hasFocus || panel.focused; pages.follow(); }
@@ -316,7 +332,7 @@ const all = [EditorView.domEventHandlers({ contextmenu: (e, v) => openAt(v, e) }
   else if (u.geometryChanged) panel.place();
 })];
 const view = new EditorView({ state: EditorState.create({ doc: "", extensions: all }), parent: document.querySelector("#editor")! });
-const adder = new Adder(view, { pictures: () => gallery(paper.root), get keep() { return paper.place?.add ? (f: File, as?: string) => keepPicture(f, paper.root, as) : null; }, findFolder: () => void attempt(findFolder), say, async newBib() {
+const adder = new Adder(view, { pictures: () => gallery(paper.root), get keep() { return paper.place?.add ? (f: File, as?: string) => keepPicture(f, paper.root, as) : null; }, findFolder: () => void attempt(findFolder), say, task: () => tasks.show(), suggest: () => tasks.suggest(), async newBib() {
     if (!paper.place?.add) return null;
     const base = paper.root.includes("/") ? paper.root.slice(0, paper.root.lastIndexOf("/") + 1) : "";
     for (const n of ["refs", "references", ...Array.from({ length: 50 }, (_, i) => `refs-${i + 2}`)]) if (!(await paper.place.read(`${base}${n}.bib`))) return `${base}${n}.bib`;
@@ -331,16 +347,12 @@ const panel = new Panel(view, {
 margin.append(panel.dom);
 const finder = new Find(view, { toggled: (open) => { if (open) tasks.close(); page.classList.toggle("finding", open); if (open && pages.full) pages.size(false); }, touch: () => { touched = true; pinned = null; } });
 const tasks = new Tasks(view, {
-  toggled: (open) => { if (open) finder.close(); page.classList.toggle("finding", open); if (open && pages.full) pages.size(false); }, touch: () => { touched = true; pinned = null; },
-  async facts() {
-    const text = view.state.doc.toString(), { doc } = view.state.field(model), base = baseOf(), all = await paper.place?.pictures?.().catch(() => null);
-    return { text, doc, notes: notesIn(view.state), issues: survey(text, doc, paper.root, paper.missing).issues, words: counts().total, slips: speaking() ? howMany(view) : null, press: inApp || !!paper.place?.press, problems: pages.verdict, pictures: all?.filter((p) => p.startsWith(base)).map((p) => p.slice(base.length)) ?? null, missing: lost([...new Set(mentions(text).map((m) => m.name))]) };
-  },
-  go(where) {
-    if (where === "pdf") { if (!pages.open || pages.verdict === null) showPages(); } else if (where === "spelling") proof(); else if (where === "pictures") void library.show(shelf); else if (where === "refs") toRefs(); else if (where === "words") counter.show(settings.count ? countEl : null);
-  },
-  send: () => void attempt(sendPaper),
+  toggled: (open) => { if (open) finder.close(); page.classList.toggle("finding", open); tasksEl.setAttribute("aria-pressed", String(open)); if (open && pages.full) pages.size(false); }, touch: () => { touched = true; pinned = null; },
 });
+const selbar = new SelBar(view, [
+  { name: "Bold", title: "Bold (Ctrl+B)", run: () => { style("textbf")(view); } }, { name: "Italic", title: "Emphasis (Ctrl+I)", run: () => { style("emph")(view); } },
+  { name: "Add a task", title: "Write a task about these words (Ctrl+Alt+M)", run: () => tasks.show() }, { name: "Suggest an edit", title: "Write new wording for these words, to accept or reject later (Ctrl+Alt+E)", run: () => tasks.suggest() },
+]);
 noteDesk.tick = (from) => tasks.tick(from); noteDesk.show = (from) => tasks.showNote(from);
 margin.prepend(finder.dom, tasks.dom);
 
@@ -369,12 +381,12 @@ const pages = new Pages({
   changed() {
     page.classList.toggle("paged", pages.open); document.documentElement.classList.toggle("full-pages", pages.full);
     for (const n of [barEl, view.dom]) n.inert = pages.full;
-    const bad = pages.problems.filter((p) => p.kind !== "look").length;
     pressEl.setAttribute("aria-pressed", String(pages.open)); pressEl.classList.toggle("busy", pages.busy);
-    pressEl.querySelector("span")!.textContent = bad && !pages.open ? String(bad) : "";
+    pressEl.querySelector(".pip-n")!.textContent = pages.trouble && !pages.open ? String(pages.trouble) : "";
+    pressEl.setAttribute("aria-label", `PDF preview${pages.trouble ? `, ${pages.trouble} ${pages.trouble === 1 ? "problem" : "problems"}` : ""}`);
     view.requestMeasure();
   },
-  keep: () => void attempt(savePdf), send: () => void attempt(sendPaper), narrow: () => slim.matches,
+  send: () => showExport(), narrow: () => slim.matches,
 });
 margin.append(pages.dom);
 slim.addEventListener("change", () => { if (pages.open && slim.matches) pages.size(true); });
@@ -394,39 +406,43 @@ const canPress = () => {
 function showPages() { if (canPress()) { pages.toggle(dirty); if (!pages.open) view.focus(); } }
 /** What to call a file made from this paper. */
 const fileName = () => { const stem = paper.root.split("/").pop()!.replace(/\.tex$/i, ""); return (/^(main|paper|root|ms|manuscript|article)$/i.test(stem) && paper.place ? paper.place.name : stem).replace(/[<>:"/\\|?*]+/g, "-"); };
-/** Says something was saved, with a way to open it. */
-function saidSaved(path: string) {
-  say(`Saved ${path.split(/[\\/]/).pop()}`); clearTimeout(hush);
-  const b = el("button", "act", "Open"); b.type = "button"; b.onclick = () => void attempt(() => openSaved(path));
-  note.append(" ", b); hush = window.setTimeout(() => note.classList.remove("on"), 9000);
+/** Makes the PDF if need be, and asks where to keep it. */
+async function savePdf(): Promise<string | null> {
+  if (!(await pages.ready())) throw new Error("LaTeX couldn’t make the PDF. The preview lists the problems.");
+  return paper.place!.press!.save(paper.root, `${fileName()}.pdf`);
 }
-async function savePdf() {
-  if (!canPress()) return;
-  if (!pages.open) say("Making the PDF");
-  if (!(await pages.ready())) { say(""); pages.show(false); return; }
-  say("");
-  const at = await paper.place!.press!.save(paper.root, `${fileName()}.pdf`);
-  if (at) saidSaved(at);
+/** Everything about getting the paper out: the checks, the PDF and the files. */
+function showExport() {
+  const desk: ExportDesk = {
+    name: paper.place ? `${paper.place.name} / ${paper.root}` : paper.root, id: paper.place ? idOf(paper.place, paper.root) : paper.root, dirty: () => dirty, press: inApp || !!paper.place?.press, pages: () => pages.count,
+    async facts() {
+      const text = view.state.doc.toString(), { doc } = view.state.field(model), base = baseOf(), all = await paper.place?.pictures?.().catch(() => null);
+      return { text, doc, notes: notesIn(view.state), flags: tasks.live(), issues: survey(text, doc, paper.root, paper.missing).issues, words: counts().total, slips: speaking() ? howMany(view) : null, press: inApp || !!paper.place?.press, problems: pages.verdict, pictures: all?.filter((p) => p.startsWith(base)).map((p) => p.slice(base.length)) ?? null, missing: lost([...new Set(mentions(text).map((m) => m.name))]) };
+    },
+    make: () => pages.ready(), pdf: savePdf, parcel, preview: () => { if (!pages.open) pages.show(false); }, open: (path, show) => void openSaved(path, show).catch((e) => say((e as Error).message, true)),
+    go(p) {
+      if (p.at !== undefined) { if (!tasks.showNote(p.at, true)) goNear(p.at); }
+      else if (p.go === "flags") tasks.show("flags"); else if (p.go === "pdf") { if (!pages.open) pages.show(false); pages.list_(); } else if (p.go === "spelling") proof(); else if (p.go === "pictures") void library.show(shelf); else if (p.go === "refs") toRefs(); else if (p.go === "words") counter.show(settings.count ? countEl : null);
+    },
+  };
+  exporter.show(desk);
 }
+/** Shows a place in the paper, and leaves the cursor there. */
+function goNear(at: number) { touched = true; pinned = null; view.focus(); view.dispatch({ selection: { anchor: at }, effects: [quietly.of(null), EditorView.scrollIntoView(at, { y: "center" })] }); }
 /** Gathers what a journal needs: the sources, the pictures and styles they use, and the finished reference list. */
-async function sendPaper() {
-  if (!canPress()) return;
-  say("Preparing the PDF");
-  const good = await pages.ready(), place = paper.place;
-  say("");
-  if (!place) return;
-  const doc = view.state.doc.toString(), d = view.state.field(model).doc, notes = notesIn(view.state).filter((n) => !n.command), printed = notesIn(view.state).filter((n) => n.command).length, base = baseOf(), texts = takeApart(paper.root, doc), all = await place.pictures();
+async function parcel(): Promise<Parcel | null> {
+  const place = paper.place;
+  if (!place?.press) return null;
+  const doc = view.state.doc.toString(), d = view.state.field(model).doc, notes = notesIn(view.state).filter((n) => !n.command), base = baseOf(), texts = takeApart(paper.root, doc), all = await place.pictures();
   // When a picture is there in several kinds, LaTeX takes the one named, or else the first of these.
   const kinds = ["pdf", "png", "jpg", "jpeg"], kind = (p: string) => kinds.indexOf(p.split(".").pop()!.toLowerCase()), found = all.filter((p) => p.startsWith(base) && usesOf(doc, p.slice(base.length), d.graphics).length);
   const used = found.filter((p) => { const uses = usesOf(doc, p.slice(base.length), d.graphics), plainly = uses.some((m) => stemOf(m.name) === m.name); return uses.some((m) => m.name.endsWith(p.slice(stemOf(p).length)) && stemOf(m.name) !== m.name) || (plainly && !found.some((q) => q !== p && stemOf(q) === stemOf(p) && kind(q) < kind(p))); }), own: [string, Uint8Array<ArrayBuffer>][] = [];
   for (const s of styles(doc.slice(0, d.bodyFrom) + doc.slice(d.bodyTo))) { const b = await place.read(`${base}${s}`); if (b) own.push([`${base}${s}`, b as Uint8Array<ArrayBuffer>]); }
-  const bbl = good ? await place.press!.read(paper.root, "bbl") : null, bad = pages.problems.filter((p) => p.kind === "stop" || p.kind === "need"), gaps = pages.problems.filter((p) => p.kind === "gap").length;
   const some = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`, tex = [...texts.keys()].filter((p) => /\.tex$/i.test(p)).length, bib = texts.size - tex;
-  sender.show({
-    name: fileName(), notes: notes.length,
-    has: [some(tex, "LaTeX file"), ...(used.length ? [some(used.length, "picture")] : []), ...(bib || bbl ? ["your references and the finished reference list"] : []), ...(own.length ? [some(own.length, "style file")] : [])],
-    warn: [...(printed ? [`${some(printed, "comment")} would print. See Tasks`] : []), ...(!good ? ["LaTeX couldn’t make the pages"] : []), ...bad.slice(0, 4).map((p) => p.say), ...(bad.length > 4 ? [`${bad.length - 4} more, listed beside the preview`] : []), ...(gaps ? [`${gaps === 1 ? "One citation or cross-reference" : `${gaps} citations or cross-references`} ${gaps === 1 ? "has" : "have"} no target`] : [])],
+  return {
+    notes: notes.length, has: [some(tex, "LaTeX file"), ...(used.length ? [some(used.length, "picture")] : []), ...(bib ? ["Your references, and the finished reference list"] : []), ...(own.length ? [some(own.length, "style file")] : [])],
     async send(withNotes) {
+      const bbl = (await pages.ready()) ? await place.press!.read(paper.root, "bbl") : null;
       const out: [string, Uint8Array<ArrayBuffer>][] = [], inside = [...texts.keys()].every((p) => p.startsWith(base)), as = (p: string) => (inside ? p.slice(base.length) : p);
       for (const [p, t] of withNotes ? texts : takeApart(paper.root, withoutNotes(doc, notes))) out.push([as(p), encode(t, paper.parts.get(p)?.format ?? plain) as Uint8Array<ArrayBuffer>]);
       for (const p of used) { const b = await place.read(p); if (b) out.push([as(p), b as Uint8Array<ArrayBuffer>]); }
@@ -434,8 +450,7 @@ async function sendPaper() {
       if (bbl) out.push([as(paper.root.replace(/\.tex$/i, ".bbl")), bbl]);
       return saveZip(`${fileName()}.zip`, await zip(out));
     },
-    show: (path) => void openSaved(path, true).catch(() => {}),
-  });
+  };
 }
 peek(view);
 onChecked(() => { paintRefs(view.contentDOM, view.state.field(model).doc); panel.judged(); view.requestMeasure(); });
@@ -543,20 +558,19 @@ function commands(): Item[] {
   return [
     ...(dirty || !paper.place ? [next("Save", "Ctrl S", () => void saveFile())] : []),
     next(pages.open ? (dirty ? "Update the PDF preview" : "Close the PDF preview") : "Open the PDF preview", "Ctrl Enter", showPages),
+    next("Export: checks, the PDF, and files for a journal", undefined, showExport),
     next("Find and replace", "Ctrl F", () => finder.show()),
     { ...next("Check the spelling", "F7", proof), deep: !howMany(view) },
     ...(ownWords().length ? [{ ...next("Dictionary: words added to this paper", undefined, showWords), deep: true }] : []),
     next("Tasks: to do, suggested edits and notes", "Ctrl Shift L", () => tasks.show()),
     { ...next("Add a task: about the selected words", "Ctrl Alt M", () => tasks.show()), deep: true }, { ...next("Suggest an edit: to the selected words", "Ctrl Alt E", () => tasks.suggest()), deep: true },
-    { ...next("Editing flags: repeated words, missing references, long sentences", undefined, () => tasks.show("flags")), deep: true },
-    next("Ready to submit?", undefined, () => tasks.show("ready")),
-    next("Send to a journal", undefined, () => void attempt(sendPaper)),
+    { ...next("Editing flags: repeated words, unfinished sentences, missing references", undefined, () => tasks.show("flags")), deep: true },
     next("Pictures", undefined, () => void library.show(shelf)),
     next("Structure: see and arrange sections and files", undefined, showMap),
-    ...(paper.place?.git ? [next("Changes: commit, history, pull and push", "Ctrl Shift G", showChanges), next("Passage history: earlier wordings of a paragraph", "Ctrl Shift H", showPast)] : []),
+    ...(paper.place?.git ? [{ ...next("Changes: what is new, earlier versions, sharing", "Ctrl Shift G", showChanges), name: "Changes versions history sharing git commit push pull send get" }, next("Passage history: earlier wordings of a paragraph", "Ctrl Shift H", showPast)] : []),
     next("Settings: theme, text size, focus, spelling", undefined, () => looks.show(null)),
     { group: "Paper", name: "Word count: section, paper, and what to leave out", deep: true, run: () => counter.show(settings.count ? countEl : null) },
-    { group: "Paper", name: "Save the PDF export", title: () => document.createTextNode("Save the PDF"), deep: true, run: () => void attempt(savePdf) },
+    { group: "Paper", name: "Export save the PDF send to a journal submit zip arXiv", title: () => document.createTextNode("Export the PDF or the files for a journal"), deep: true, run: showExport },
     { group: "Style", deep: true, name: "Bold", hint: "Ctrl B", run: () => { style("textbf")(view); } },
     { group: "Style", deep: true, name: "Emphasis", hint: "Ctrl I", run: () => { style("emph")(view); } },
     { group: "References", deep: true, name: "Add references: DOI, arXiv, BibTeX or title", run: () => { const c = view.coordsAtPos(view.state.selection.main.head); adder.addWorks(() => (c && c.top > TOP && c.bottom < innerHeight ? new DOMRect(c.left, c.top, 0, c.bottom - c.top) : new DOMRect(innerWidth / 2 - 260, 90, 0, 0))); } },
@@ -568,6 +582,7 @@ function commands(): Item[] {
     look(settings.fade ? "Turn off fading while you write" : "Turn on fading while you write", { fade: !settings.fade }),
     look(settings.para ? "Fade everything but this section" : "Fade everything but this paragraph", { para: !settings.para, fade: true }),
     look(settings.steady ? "Let the current line move down the page" : "Keep the current line at a steady height", { steady: !settings.steady }),
+    look(settings.correct ? "Turn off autocorrect" : "Turn on autocorrect", { correct: !settings.correct }),
     look(settings.count ? "Hide the word count" : "Show the word count", { count: !settings.count }), look(settings.contrast ? "Standard contrast" : "High contrast", { contrast: !settings.contrast }),
     look("Larger text", { size: Math.min(28, settings.size + 1) }), look("Smaller text", { size: Math.max(15, settings.size - 1) }),
     ...adder.things().map((t): Item => ({ group: "Add", deep: true, name: `Add insert ${t.name} ${t.also}`, title: () => document.createTextNode(t.name), run: () => t.run("") })),
@@ -585,7 +600,7 @@ function fileNow(): string {
   return fileAt(view.state.field(model).doc, at) ?? paper.root;
 }
 const others = async (): Promise<Item[]> => (await recents()).filter((r) => !paper.place || r.id !== idOf(paper.place, paper.root)).map((r) => ({ group: "Recent", name: `${r.name} / ${r.root}`, run: () => void attempt(() => openRecent(r)) }));
-const paperBox = new PaperMenu(() => view.focus()), looks = new LookSheet(() => view.focus(), () => settings, set), sender = new SendSheet(() => view.focus()), counter = new CountSheet(() => view.focus(), counts, () => settings, set);
+const paperBox = new PaperMenu(() => view.focus()), looks = new LookSheet(() => view.focus(), () => settings, set), exporter = new Exporter(() => view.focus()), counter = new CountSheet(() => view.focus(), counts, () => settings, set);
 const map = new PaperMap(() => view.focus());
 const starter = new Starter(() => view.focus(), newPaper, canMake);
 // --- pictures ---
@@ -681,11 +696,11 @@ async function newsOf(look = false) {
   const at = paper, git = at.place?.git;
   behindEl.hidden = true;
   if (!git || !localStorage.getItem(sharedKey())) return;
-  if (look && Date.now() - looked > 5 * 60e3 && !versions.open) { looked = Date.now(); await git.fetch(true).catch(() => { /* offline, or a sign-in is needed: Pull will say so */ }); }
+  if (look && Date.now() - looked > 5 * 60e3 && !versions.open) { looked = Date.now(); await git.fetch(true).catch(() => { /* offline, or a sign-in is needed: Get changes will say so */ }); }
   const n = (await git.status().catch(() => null))?.behind ?? 0;
   if (paper !== at) return;
-  behindEl.hidden = !n; behindEl.textContent = n ? `${n} to pull` : "";
-  behindEl.setAttribute("aria-label", `${n} ${n === 1 ? "commit" : "commits"} from others to pull. Open Changes`); behindEl.title = "Others have sent changes to this paper";
+  behindEl.hidden = !n; behindEl.textContent = n ? `${n} new from others` : "";
+  behindEl.setAttribute("aria-label", `${n} new ${n === 1 ? "version" : "versions"} from others. Open Changes`); behindEl.title = "Others have sent changes to this paper";
 }
 setInterval(() => { if (!document.hidden) void newsOf(true); }, 10 * 60e3);
 function showChanges() { if (paper.place?.git) void versions.show(desk); }
@@ -707,7 +722,10 @@ function desk(): Desk {
     git, name: paper.place!.name, doc, texts, unsaved: dirty ? changed().map(([p]) => p) : [], read: (p) => paper.place!.read(p),
     ours: (p) => texts.has(p) || paper.gone.has(p) || moved.has(p) || p === ".gitignore" || (/\.(pdf|png|jpe?g)$/i.test(p) && p.startsWith(base) && usesOf(text, p.slice(base.length), doc.graphics).length > 0),
     save: async () => { await saveFile(); return !dirty; }, reload, bringBack: (v) => attempt(() => bringBack(v)),
-    goTo: (path, near) => { const d = view.state.field(model).doc, from = [...d.files, ...d.tails].find((f) => f.path === path)?.open ?? 0, at = view.state.doc.toString().indexOf(near, from); touched = true; view.focus(); if (at >= 0) view.dispatch({ selection: { anchor: at }, effects: EditorView.scrollIntoView(at, { y: "center" }) }); },
+    goTo: (path, line, near, past) => {
+      const s = view.state.doc.toString(), d = view.state.field(model).doc, from = startOf(paper.root, s, path, line) ?? 0, hits = near ? [s.indexOf(near, from), s.lastIndexOf(near, from)].filter((x) => x >= 0) : [], at = hits.sort((a, b) => Math.abs(a - from) - Math.abs(b - from))[0] ?? from;
+      if (at > d.bodyTo && path.endsWith(".bib")) toRefs(); else goNear(Math.min(at + (hits.length ? past : 0), s.length));
+    },
     shared: () => { try { localStorage.setItem(sharedKey(), "1"); } catch { /* private window */ } looked = Date.now(); },
   };
 }
@@ -796,13 +814,13 @@ const opening = async () => palette.show("Open a paper", [...fileCommands().slic
 function paperMenu() {
   const { doc } = view.state.field(model), text = view.state.doc.toString(), t = doc.fields.get("title"), title = t && text.slice(t.from, t.to).trim(), git = paper.place?.git;
   const some = (n: number, one: string, more = `${one}s`) => (n ? `${n} ${n === 1 ? one : more}` : ""), files = doc.files.length + doc.tails.length + 1, heads = doc.regions.filter((r) => r.level === 1).length;
-  const trouble = pages.problems.filter((p) => p.kind !== "look").length, row = (name: string, run: () => void, now?: Row["now"], hint?: string): Row => ({ name, run, now, hint });
-  const changes = git?.status().then((s) => (!s ? "No version history" : s.behind ? `${s.behind} to pull` : s.files.length ? `${some(s.files.length, "file")} changed` : s.ahead ? `${some(s.ahead, "commit")} to push` : "Up to date")).catch((e) => (needsTrust(e) ? "Folder not trusted" : ""));
+  const trouble = pages.trouble, row = (name: string, run: () => void, now?: Row["now"], hint?: string): Row => ({ name, run, now, hint });
+  const changes = git?.status().then((s) => (!s ? "No versions yet" : s.behind ? `${s.behind} new from others` : s.files.length ? `${some(s.files.length, "file")} changed` : s.ahead ? `${some(s.ahead, "version")} to send` : "Up to date")).catch((e) => (needsTrust(e) ? "Folder not trusted" : ""));
   paperBox.show(document.querySelector<HTMLElement>("#paper")!, {
     title: title ? richText(title, doc) : document.createTextNode("Untitled paper"), where: paper.place ? `${paper.place.name} / ${paper.root}` : paper.root, state: dirty ? "Not saved yet" : paper.place ? "Saved" : "",
     groups: [
       dirty || !paper.place ? [row("Save", () => void saveFile(), "", "Ctrl S")] : [],
-      [row("PDF preview", () => { if (!pages.open) showPages(); }, trouble ? some(trouble, "problem") : some(pages.count, "page"), "Ctrl Enter"), row("Save the PDF…", () => void attempt(savePdf)), row("Ready to submit?", () => tasks.show("ready"))],
+      [row("PDF preview", () => { if (!pages.open) showPages(); }, trouble ? some(trouble, "problem") : some(pages.count, "page"), "Ctrl Enter"), row("Export", showExport, "PDF, or files for a journal")],
       [row("Tasks", () => tasks.show(), tasks.left() ? `${tasks.left()} to do` : "", "Ctrl Shift L"), row("Structure", showMap, files > 1 ? some(files, "file") : some(heads, "section")), row("Find and replace", () => finder.show(), "", "Ctrl F"), ...(speaking() ? [row("Spelling", proof, some(howMany(view), "word to check", "words to check") || "Nothing to check", "F7")] : []), row("Pictures", () => void library.show(shelf), some(new Set(mentions(text).map((m) => m.name)).size, "picture")), ...(git ? [row("Changes", showChanges, changes, "Ctrl Shift G")] : [])],
     ],
     foot: [{ name: "New", hint: "Start a new paper", run: () => starter.show() }, { name: "Open", hint: "Open another paper", run: () => void opening() }, { name: "Settings", run: () => looks.show(document.querySelector<HTMLElement>("#paper")) }],
@@ -819,7 +837,18 @@ const proof = () => { if (!speaking()) say(settings.spell === "off" ? "Spelling 
 const showWords = () => palette.show("This paper’s dictionary", ownWords().map((w): Item => ({ name: w, hint: "Remove", run: () => { dropWord(w); if (ownWords().length) showWords(); } })));
 const showCommands = () => palette.show("Search commands and sections", commands());
 document.querySelector<HTMLElement>("#commands")!.onclick = showCommands;
-document.querySelector<HTMLElement>("#paper")!.onclick = paperMenu;
+// --- the tools in the top line ---
+const tool = (id: string, run: () => void) => { const b = document.querySelector<HTMLElement>(id)!; b.onclick = run; return b; }, tasksEl = tool("#t-tasks", () => { if (tasks.open) tasks.close(); else tasks.show(); }), changesEl = tool("#t-changes", showChanges);
+tool("#t-map", showMap); tool("#t-export", showExport);
+/** The numbers beside Tasks and Changes. */
+let lefting = 0;
+function lefts() {
+  clearTimeout(lefting);
+  lefting = window.setTimeout(() => {
+    const n = tasks.left(); tasksEl.querySelector(".t-n")!.textContent = n ? String(n) : ""; tasksEl.setAttribute("aria-label", n ? `Tasks, ${n} to do` : "Tasks"); changesEl.hidden = !paper.place?.git;
+  }, 120);
+}
+document.querySelector<HTMLElement>("#paper")!.onclick = paperMenu; saveEl.onclick = () => void saveFile();
 pressEl.onclick = showPages;
 countEl.onclick = () => counter.show(countEl);
 hereEl.onclick = () => palette.show("Find a section", sections(), hereEl);

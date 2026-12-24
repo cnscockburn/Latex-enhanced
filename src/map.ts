@@ -127,7 +127,7 @@ export class PaperMap {
     inner.onpointerleave = (e) => { if (e.pointerType === "mouse") this.light(null); };
     this.drawTray();
     const keep = this.box.scrollTop;
-    this.box.replaceChildren(el("div", "map-in", el("header", "", el("div", "", el("h2", "", x.name), el("p", "", sum)), el("div", "map-do", ...run, esc)), key, inner), this.tray);
+    this.box.replaceChildren(el("div", "map-in", el("header", "", el("div", "", el("h2", "", "Structure"), el("p", "", `${x.name}, ${sum}`)), el("div", "map-do", ...run, esc)), key, inner), this.tray);
     this.box.classList.toggle("wide", wide); this.box.style.setProperty("--art", `${W + 30}px`); this.box.scrollTop = keep;
     this.light(this.lit);
     if (this.naming) this.list.querySelector<HTMLElement>(".naming input")?.focus();
@@ -227,7 +227,7 @@ export class PaperMap {
   private drag(e: PointerEvent, load: Load, label: string) {
     if (e.button) return;
     e.preventDefault();
-    const ghost = el("div", "ghost", label), x0 = e.clientX, y0 = e.clientY;
+    const ghost = el("div", "carried", label), x0 = e.clientX, y0 = e.clientY;
     let at: Spot | null = null, moved = false, bin = false, y = y0;
     const place = () => { at = bin ? null : this.spotAt(y); this.point(at); };
     // Near an edge, the map scrolls to meet it.

@@ -96,6 +96,8 @@ export function speak(want: Speech, doc?: Doc, s = "") {
   void tell<typeof lang>({ weigh: [...words] }).then((x) => use(x ?? (/^en-(us|ca)\b/i.test(navigator.language) ? "american" : "british")));
 }
 export const speaking = () => lang;
+/** What a word just typed must have been meant to be, or null if it is right, or could be several things. */
+export const meant = async (word: string): Promise<string | null> => (!lang || fine(word) || titles.has(plain(word).toLowerCase()) ? null : tell<string | null>({ fix: word }));
 
 /** Checks an editor's words. `read` gives its words; pieces of a form pass their own. */
 function checking(read: (v: EditorView) => Stretch[], paper: boolean): Extension {

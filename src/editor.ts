@@ -21,7 +21,7 @@ export interface Session extends Span {
   fields: Field[];
   key?: string;
 }
-export interface Model { doc: Doc; session: Session | null; dismissed: number | null; deco: DecorationSet; atomic: DecorationSet }
+export interface Model { doc: Doc; session: Session | null; dismissed: number | null; /** The note being written in the text, which stays in sight until the cursor leaves it. */ pen: number | null; deco: DecorationSet; atomic: DecorationSet }
 
 export const fromPanel = Annotation.define<boolean>();
 /** A change worked out in full already, which the guard should leave as it is. */
@@ -29,7 +29,8 @@ export const exact = Annotation.define<boolean>();
 /** A formula just started by typing, still holding its example. */
 export const example: { on: boolean; cancel(as: string): void } = { on: false, cancel: () => {} };
 /** Every task, note and suggested edit in the paper. */
-export const notesIn = (state: EditorState): Note[] => readNotes(state.doc.toString(), state.field(model).doc);
+export const notesIn = (state: EditorState): Note[] => { const { doc, pen } = state.field(model); return shown(readNotes(state.doc.toString(), doc), pen); };
+const shown = (list: Note[], pen: number | null) => (pen === null ? list : list.map((n) => (n.from === pen ? { ...n, host: null, fold: null } : n)));
 /** The ones written as comments in the text, whose commands and hidden lines are protected. */
 const memos = (state: EditorState): Note[] => notesIn(state).filter((n) => !n.command && !n.inside);
 /** What the marks for notes do when they are used: tick a task, or show one in the list. */
@@ -88,6 +89,25 @@ class NewWords extends WidgetType {
   }
   ignoreEvent() { return true; }
 }
+const FLAG = "M5.5 17V3.5M5.5 4h9l-2.200 3.250L14.500 10.500h-9", PENCIL = "M4 16l.8-3.4L13.200 4.200a1.300 1.300 0 0 1 1.900 0l.7.7a1.300 1.300 0 0 1 0 1.900L7.400 15.200z";
+/** What a flag in the margin stands for, in words. */
+export const flagSays = (n: Note) => (n.kind === "edit" ? `Suggested edit${n.text ? `: ${n.text}` : ""}` : `${n.done ? "Done" : n.label}: ${n.text || "nothing written yet"}`);
+/** A paragraph's tasks, notes and suggested edits, as one small flag beside it. */
+class Flag extends WidgetType {
+  private key: string;
+  constructor(readonly list: Note[]) { super(); this.key = list.map((n) => n.kind + n.done + n.label + n.by + n.text + n.now).join("|"); }
+  eq(w: Flag) { return w.key === this.key; }
+  toDOM(view: EditorView) {
+    const live = this.list.filter((n) => !n.done), first = live[0] ?? this.list[0], out = el("span", "mflag-w"), b = el("button", `mflag is-${live.length ? first.kind : "done"}`), svg = document.createElementNS("http://www.w3.org/2000/svg", "svg"), path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    svg.setAttribute("viewBox", "0 0 20 20"); svg.setAttribute("aria-hidden", "true"); path.setAttribute("d", live.length && live.every((n) => n.kind === "edit") ? PENCIL : FLAG); svg.append(path);
+    b.type = "button"; b.tabIndex = -1; b.append(svg, ...(live.length > 1 ? [String(live.length)] : [])); b.setAttribute("aria-label", `${this.list.map(flagSays).join(". ")}. Open`);
+    b.dataset.say = this.list.map(flagSays).join("\n"); b.onmousedown = (e) => e.preventDefault();
+    b.onclick = () => { const p = view.posAtDOM(out), here = notesIn(view.state).filter((n) => n.host === p), n = here.find((x) => !x.done) ?? here[0]; if (n) noteDesk.show(n.from); };
+    out.append(b);
+    return out;
+  }
+  ignoreEvent() { return true; }
+}
 class Thread extends WidgetType {
   constructor(readonly n: number) { super(); }
   eq(w: Thread) { return w.n === this.n; }
@@ -125,7 +145,7 @@ function headingSession(w: Wrap): Session {
 }
 
 let outsideText = "", outsideId = 0;
-function draw(lines: Text, d: Doc, session: Session | null): Pick<Model, "deco" | "atomic"> {
+function draw(lines: Text, d: Doc, session: Session | null, pen: number | null): Pick<Model, "deco" | "atomic"> {
   const all: Range<Decoration>[] = [], hidden: Range<Decoration>[] = [], text = lines.toString();
   const field = (f: string) => { const r = d.fields.get(f); return r ? text.slice(r.from, r.to) : null; };
   const replace = (from: number, to: number, widget?: WidgetType, block = false) => { if (to > from) { const r = Decoration.replace({ widget, block }).range(from, to); all.push(r); hidden.push(r); } };
@@ -163,22 +183,21 @@ function draw(lines: Text, d: Doc, session: Session | null): Pick<Model, "deco" 
   }
   for (const j of d.joins) { replace(j.from, j.to, new TextWidget(" ", "join")); covered.push(j); }
   for (const c of d.code) mark(c.from, c.to, "code");
-  const notes = readNotes(text, d), dressed: typeof d.lines = [];
+  const notes = shown(readNotes(text, d), pen), dressed: typeof d.lines = [], flags = new Map<number, Note[]>();
   for (const n of notes) {
     if (n.command || n.inside) continue;
     const start = lines.lineAt(n.from).from;
     if (n.on && !n.done && n.kind !== "edit") mark(n.on.from, n.on.to, "noted");
-    if (drawnIn(n) && start > 0) {
-      // An edit shows on the words themselves, so its own lines are out of sight.
-      for (const c of wording(text, n)) { mark(c.from, c.to, "edit-was"); all.push(Decoration.widget({ widget: new NewWords(c.insert, n, d), side: 1 }).range(c.to)); }
-      replace(start - 1, n.to); covered.push({ from: start - 1, to: n.to });
-      continue;
-    }
+    if (n.host !== null) flags.set(n.host, [...(flags.get(n.host) ?? []), n]);
+    // An edit shows on the words themselves.
+    if (drawnIn(n)) for (const c of wording(text, n)) { mark(c.from, c.to, "edit-was"); all.push(Decoration.widget({ widget: new NewWords(c.insert, n, d), side: 1 }).range(c.to)); }
+    if (n.fold !== null) { replace(n.fold, n.to); covered.push({ from: n.fold, to: n.to }); continue; }
     replace(n.from, n.open, new NoteTag(n));
     mark(n.open, n.close, n.done ? "memo memo-done" : "memo");
     if (n.to > n.close) { replace(n.close, n.to, n.replies.length ? new Thread(n.replies.length) : undefined); covered.push({ from: n.close, to: n.to }); }
     if (n.own) dressed.push({ pos: start, cls: `memo-line memo-${n.kind}` });
   }
+  for (const [at, list] of flags) all.push(Decoration.widget({ widget: new Flag(list), side: -1 }).range(at));
   for (const c of d.comments) if (!notes.some((n) => n.from <= c.from && c.from <= n.to)) mark(c.from, c.to, "comment");
 
   covered.sort((a, b) => a.from - b.from);
@@ -200,11 +219,11 @@ function draw(lines: Text, d: Doc, session: Session | null): Pick<Model, "deco" 
 export const model = StateField.define<Model>({
   create(state) {
     const doc = parse(state.doc.toString());
-    return { doc, session: null, dismissed: null, ...draw(state.doc, doc, null) };
+    return { doc, session: null, dismissed: null, pen: null, ...draw(state.doc, doc, null, null) };
   },
   update(old, tr) {
     if (!tr.docChanged && !tr.selection && !tr.effects.some((e) => e.is(openKey) || e.is(closeIt))) return old;
-    let { doc, session, dismissed } = old;
+    let { doc, session, dismissed, pen } = old;
     const src = () => tr.newDoc.toString();
     const hole = (s: Session | null): Hole | undefined => (s && HOLES.has(s.kind) ? { from: s.from, to: s.to, kind: s.kind as Obj["kind"] } : undefined);
     if (tr.docChanged) {
@@ -226,7 +245,9 @@ export const model = StateField.define<Model>({
     }
     // Leaving a half-typed piece: read the document again without protecting it.
     if (before && hole(before) && session?.from !== before.from) doc = parse(src(), hole(session));
-    return !tr.docChanged && session === old.session && doc === old.doc ? { ...old, dismissed } : { doc, session, dismissed, ...draw(tr.newDoc, doc, session) };
+    const head = tr.newSelection.main.head, on = tr.docChanged || pen !== null ? readNotes(src(), doc).find((n) => !n.command && !n.inside && n.from < head && head <= n.close)?.from ?? null : null;
+    pen = tr.docChanged ? (tr.isUserEvent("note") || tr.annotation(fromPanel) ? null : on) : on === pen ? pen : null;
+    return !tr.docChanged && session === old.session && doc === old.doc && pen === old.pen ? { ...old, dismissed } : { doc, session, dismissed, pen, ...draw(tr.newDoc, doc, session, pen) };
   },
   provide: (f) => [EditorView.decorations.from(f, (m) => m.deco), EditorView.atomicRanges.of((v) => v.state.field(f).atomic)],
 });
@@ -268,10 +289,10 @@ const tidy = EditorView.updateListener.of((u) => {
   const from = u.changes.mapPos(was.from, -1);
   queueMicrotask(() => { if (u.view.state.sliceDoc(from, from + 3) === "$x$") u.view.dispatch({ changes: { from, to: from + 3 }, annotations: exact.of(true), userEvent: "delete" }); });
 });
-export function closePanel(view: EditorView) {
+export function closePanel(view: EditorView, focus = true) {
   const s = view.state.field(model).session;
   view.dispatch({ effects: closeIt.of(null), ...(s && s.kind !== "heading" ? { selection: { anchor: s.to } } : {}) });
-  view.focus();
+  if (focus) view.focus();
 }
 
 function objAt(view: EditorView, target: EventTarget | null): { o: Obj; key?: string } | null {
@@ -363,10 +384,10 @@ const erase = (dir: 1 | -1): Command => (view) => {
   if (edge) { view.dispatch({ selection: { anchor: dir < 0 ? edge.close : edge.open } }); return erase(dir)(view); }
   const o = d.objs.find((x) => head === (dir < 0 ? x.to : x.from));
   if (o) return selectObj(view, o);
-  const list = memos(state), real = dir < 0 ? outOf(list, state.doc.toString(), head) : head;
+  const list = memos(state), real = dir < 0 ? outOf(list, head) : head;
   // From the end of the lines hidden under a note, start at what can be seen.
   if (real !== head) { view.dispatch({ selection: { anchor: real } }); return erase(dir)(view); }
-  if (dir > 0 && list.some((m) => m.to > m.close && head === m.close || drawnIn(m) && head === state.doc.lineAt(m.from).from - 1)) return true;
+  if (dir > 0 && list.some((m) => m.to > m.close && head === m.close || m.fold === head)) return true;
   const memo = dir < 0 ? list.find((m) => m.open === head) : undefined;
   if (memo) {
     // Taking the label off would put a private note in the paper, so only an empty one goes.
@@ -492,7 +513,7 @@ const guard = EditorState.transactionFilter.of((tr) => {
     return redo(cuts.sort((a, b) => a.from - b.from), at + text.length);
   }
   if (!text) return tr;
-  const out = outOf(memos(state), state.doc.toString(), from);
+  const out = outOf(memos(state), from);
   // A comment ends with its line, so words put in one stay on it.
   const put = d.comments.some((c) => c.from < out && out <= c.to) ? text.replace(/\s*\n\s*/g, " ") : text;
   if (out !== from || put !== text) return redo({ from: out, insert: put }, out + put.length);

@@ -15,7 +15,7 @@ pub type Res<T> = Result<T, String>;
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Recent { dir: String, root: String, when: u64 }
 #[derive(Default)]
-pub struct Known { folders: Mutex<HashSet<String>>, recent: Mutex<Vec<Recent>> }
+pub struct Known { folders: Mutex<HashSet<String>>, recent: Mutex<Vec<Recent>>, home: Mutex<Option<PathBuf>> }
 #[derive(Serialize)]
 pub struct Chosen { dir: String, root: String }
 
@@ -28,11 +28,13 @@ pub fn told(e: std::io::Error) -> String {
     }
 }
 fn store(app: &AppHandle) -> Option<PathBuf> { app.path().app_config_dir().ok().map(|d| d.join("recent.json")) }
+fn home_store(app: &AppHandle) -> Option<PathBuf> { app.path().app_config_dir().ok().map(|d| d.join("home.json")) }
 pub fn load(app: &AppHandle) {
     let known = app.state::<Known>();
     let list: Vec<Recent> = store(app).and_then(|p| fs::read(p).ok()).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
     known.folders.lock().unwrap().extend(list.iter().map(|r| r.dir.clone()));
     *known.recent.lock().unwrap() = list;
+    *known.home.lock().unwrap() = home_store(app).and_then(|p| fs::read(p).ok()).and_then(|b| serde_json::from_slice(&b).ok());
 }
 fn allow(app: &AppHandle, dir: &Path) -> String {
     let d = plain(dir);
@@ -79,20 +81,41 @@ pub fn choose_folder(app: AppHandle, window: WebviewWindow) -> Option<String> {
     Some(allow(&app, &p))
 }
 fn one_name(n: &str) -> bool { !n.is_empty() && n.len() < 80 && n.chars().all(|c| c.is_alphanumeric() || matches!(c, '-' | '_')) }
-fn make(d: &Path, name: &str) -> Res<()> {
-    fs::create_dir(d).map_err(|e| if e.kind() == std::io::ErrorKind::AlreadyExists { format!("There is already something called {name} there. Change the title, or choose somewhere else.") } else { told(e) })
+/// Makes a folder that wasn't there before: the name itself, or else the name with a number after it.
+fn make(home: &Path, name: &str) -> Res<PathBuf> {
+    for n in 1..100 {
+        let d = home.join(if n == 1 { name.to_string() } else { format!("{name}-{n}") });
+        match fs::create_dir(&d) {
+            Ok(()) => return Ok(d),
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(format!("A folder couldn’t be made in {}: {}", plain(home), told(e))),
+        }
+    }
+    Err(format!("There are already many folders called {name} there. Change the title."))
 }
-/// Asks where, and makes a new folder there. Never one that exists already.
+fn home(app: &AppHandle) -> Option<PathBuf> { app.state::<Known>().home.lock().unwrap().clone().filter(|d| d.is_dir()) }
+/// The folder new papers go in, if the person has chosen one.
 #[tauri::command(async)]
-pub fn new_folder(app: AppHandle, window: WebviewWindow, name: String) -> Res<Option<String>> {
+pub fn new_home(app: AppHandle) -> Option<String> { home(&app).map(|d| plain(&d)) }
+/// Asks which folder new papers go in. The page can't read or change what is already there.
+#[tauri::command(async)]
+pub fn choose_home(app: AppHandle, window: WebviewWindow) -> Res<Option<String>> {
+    let ask = app.dialog().file().set_parent(&window).set_title("Choose a folder to keep new papers in");
+    let ask = if let Some(d) = home(&app) { ask.set_directory(d) } else { ask };
+    let Some(p) = ask.blocking_pick_folder() else { return Ok(None) };
+    let d = p.into_path().map_err(|e| e.to_string())?;
+    *app.state::<Known>().home.lock().unwrap() = Some(d.clone());
+    let at = home_store(&app).ok_or("the settings folder couldn’t be found")?;
+    fs::create_dir_all(at.parent().unwrap()).map_err(told)?;
+    put(&at, &serde_json::to_vec_pretty(&d).map_err(|e| e.to_string())?)?;
+    Ok(Some(plain(&d)))
+}
+/// Makes a new paper's folder, in the folder the person chose for them. It isn't trusted to run programs: no one was asked.
+#[tauri::command(async)]
+pub fn new_folder(app: AppHandle, name: String) -> Res<String> {
     if !one_name(&name) { return Err("That title can’t be used as a folder’s name".into()); }
-    let Some(p) = app.dialog().file().set_parent(&window).set_title(format!("Where should the new folder “{name}” go?")).blocking_pick_folder() else { return Ok(None) };
-    let d = p.into_path().map_err(|e| e.to_string())?.join(&name);
-    make(&d, &name)?;
-    let dir = allow(&app, &d);
-    // Empty and made here, so nothing in it came from anyone else.
-    crate::trust::add(&app, &dir)?;
-    Ok(Some(dir))
+    let d = make(&home(&app).ok_or("Choose a folder to keep the paper in first")?, &name)?;
+    Ok(allow(&app, &d))
 }
 fn split(app: &AppHandle, p: &Path) -> Option<Chosen> { Some(Chosen { dir: allow(app, p.parent()?), root: p.file_name()?.to_string_lossy().to_string() }) }
 #[tauri::command(async)]
@@ -229,7 +252,14 @@ mod tests {
         fs::remove_dir_all(d).unwrap();
     }
     #[test]
-    fn never_reuses_a_folder() { let d = std::env::temp_dir().join(format!("le-new-{}", std::process::id())); assert!(make(&d, "x").is_ok()); assert!(make(&d, "x").unwrap_err().contains("already")); fs::remove_dir(&d).unwrap(); }
+    fn never_reuses_a_folder() {
+        let home = std::env::temp_dir().join(format!("le-new-{}", std::process::id()));
+        fs::create_dir(&home).unwrap();
+        assert_eq!(make(&home, "x").unwrap(), home.join("x"));
+        assert_eq!(make(&home, "x").unwrap(), home.join("x-2"));
+        assert!(make(&home.join("gone"), "x").is_err());
+        fs::remove_dir_all(&home).unwrap();
+    }
     #[test]
     fn names() { for n in ["on-keeping-a-skill", "naïve"] { assert!(one_name(n)); } for n in ["", "..", "a/b", r"a\b", "c:", "a b"] { assert!(!one_name(n), "{n}"); } }
     #[test]

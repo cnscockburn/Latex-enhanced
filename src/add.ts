@@ -22,6 +22,7 @@ import { blankGraph, type Change } from "./plot";
 import { el, math, richText } from "./render";
 
 export interface Shop {
+  /** Opens the box to write a task, or a suggested edit, about where the cursor is. */ task(): void; suggest(): void;
   /** The paper's pictures, or null when only one file is open. */
   pictures(): Promise<Picture[] | null>;
   /** Copies a picture into the paper's folder and gives its name. Missing if the folder can't be written to. */
@@ -159,7 +160,7 @@ export class Adder {
   private matches(): Choice[] {
     const q = this.slash ? this.query() ?? "" : "", at = this.slash?.from ?? 0, mid = !!this.view.state.sliceDoc(this.view.state.doc.lineAt(at).from, at).trim();
     // Laid out in rows of four: headings and lists, things on their own line, things within a sentence, the rest.
-    const ORDER = ["Section", "Subsection", "List", "Numbered list", "Equation", "Table", "Picture", "Graph", "Citation", "Cross-reference", "Footnote", "Maths", "Link", "Quotation", "Task", "Note"], place = (t: Thing) => (ORDER.indexOf(t.name) + 100) % 100;
+    const ORDER = ["Section", "Subsection", "List", "Numbered list", "Equation", "Table", "Picture", "Graph", "Citation", "Cross-reference", "Footnote", "Maths", "Link", "Quotation", "Task", "Suggested edit", "Note"], place = (t: Thing) => (ORDER.indexOf(t.name) + 100) % 100;
     // In the middle of a sentence, what goes in sentences comes first.
     const list = this.things().filter((t) => !this.slash?.inline || t.inline).sort((a, b) => (mid ? Number(!!b.inline) - Number(!!a.inline) : 0) || (q ? 0 : place(a) - place(b)));
     const row = (t: Thing, args: string): Choice => ({ name: t.name, cls: "thing", run: () => { this.cut(); t.run(args); }, nodes: () => [el("span", "face", t.face()), el("span", "c-text", t.name)] });
@@ -193,7 +194,8 @@ export class Adder {
       { group: W, name: "List", also: "bullets bulleted itemize points", face: draw("M11 8h12M11 14h12M11 20h9M6 8h.01M6 14h.01M6 20h.01"), run: () => this.put("\\begin{itemize}\n  \\item \n\\end{itemize}", true, { caret: 24 }) },
       { group: W, name: "Numbered list", also: "enumerate steps", face: face("1. 2."), run: () => this.put("\\begin{enumerate}\n  \\item \n\\end{enumerate}", true, { caret: 26 }) },
       { group: W, name: "Quotation", also: "quote block", face: face("“", "big"), run: () => env("quote") },
-      { group: W, name: "Task", also: "todo to do comment reminder source check reword expand ask", face: face("☐"), hint: "or /task source", args: true, run: (a) => this.task(a) },
+      { group: W, name: "Task", also: "todo to do comment reminder source check reword expand ask", face: face("☐"), hint: "never printed", args: true, run: (a) => this.task(a) },
+      { group: W, name: "Suggested edit", also: "change reword rewrite revise propose track changes", face: face("±"), hint: "never printed", run: () => this.shop.suggest() },
       { group: W, name: "Note", also: "comment reminder private remark", face: face("✎"), hint: "or type %%", run: () => this.note() },
       { group: W, name: "Aim of this section", deep: true, also: "purpose goal point plan", face: face("◎"), run: () => this.aim() },
       { group: S, name: "Equation", also: "maths math formula display align", face: face("∑", "big"), run: () => this.put("\\begin{equation}\n  x = y\n\\end{equation}", true) },
@@ -355,6 +357,7 @@ export class Adder {
   private note() { this.put("% NOTE: ", true, { caret: 8 }); }
   /** Something to do about this paragraph. A kind can follow, as in “/task source”. */
   private task(kind: string) {
+    if (!kind.trim()) { this.shop.task(); return; }
     const { state } = this.view, tag = /^\s*(source|check|expand|reword|ask)\b/i.exec(kind)?.[1].toLowerCase() ?? "", { change, caret } = addNote(state.doc.toString(), this.doc, state.selection.main.head, { kind: "todo", tag, text: tag ? kind.trim().slice(tag.length) : kind });
     this.view.dispatch({ changes: change, selection: { anchor: caret }, scrollIntoView: true, userEvent: "input", annotations: exact.of(true) });
     this.view.focus();

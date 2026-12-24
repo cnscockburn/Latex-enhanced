@@ -1,7 +1,7 @@
 /** Opening and saving, keeping everything the editor did not change exactly as it was. */
 import type { Git } from "./git";
 import type { Press } from "./pages";
-import { chooseFile, chooseFolder, inApp, makeFolder, recentPapers, rememberPaper, saveAs } from "./native";
+import { chooseFile, chooseFolder, choosePaperHome, inApp, makeFolder, paperHome, recentPapers, rememberPaper, saveAs } from "./native";
 
 export interface Format { bom: boolean; crlf: boolean }
 
@@ -107,13 +107,25 @@ export async function askFolder(near?: FileHandle | null): Promise<Place | null>
 
 /** Whether a new folder can be made here. */
 export const canMake = () => inApp || !!pick.showDirectoryPicker;
-/** Asks where, and makes a new folder there. It never uses one that already exists. */
-export async function newFolder(name: string): Promise<Place | null> {
-  if (inApp) return makeFolder(name);
+let home: DirHandle | null = null;
+/** The folder new papers go in, by name, if one has been chosen. */
+export const newHome = async () => (inApp ? paperHome() : home?.name ?? null);
+/** Asks which folder new papers go in. Null if none was chosen. */
+export async function chooseHome(): Promise<string | null> {
+  if (inApp) return choosePaperHome();
   const d = await quiet(() => pick.showDirectoryPicker!({ mode: "readwrite" }));
-  if (!d) return null;
-  for await (const h of d.values()) if (h.name.toLowerCase() === name.toLowerCase()) throw new Error(`There is already something called ${name} in ${d.name}. Change the title, or choose somewhere else.`);
-  return inFolder(await d.getDirectoryHandle(name, { create: true }));
+  if (d) home = d;
+  return d?.name ?? null;
+}
+/** Makes a folder for a new paper. It never uses one that already exists: a number is added to the name instead. */
+export async function newFolder(name: string): Promise<Place> {
+  if (inApp) return makeFolder(name);
+  if (!home) throw new Error("Choose a folder to keep the paper in first");
+  const had = new Set<string>();
+  for await (const h of home.values()) had.add(h.name.toLowerCase());
+  let as = name;
+  for (let n = 2; had.has(as.toLowerCase()); n++) as = `${name}-${n}`;
+  return inFolder(await home.getDirectoryHandle(as, { create: true }));
 }
 
 export interface Opened { name: string; bytes: Uint8Array; handle: FileHandle | null; place?: Place }

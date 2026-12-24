@@ -59,7 +59,9 @@ export function onDisk(dir: string): Place {
 type Chosen = { dir: string; root: string } | null;
 const at = (c: Chosen) => c && { root: c.root, place: onDisk(c.dir) };
 export const chooseFolder = async () => { const d = await ask<string | null>("choose_folder"); return d ? onDisk(d) : null; };
-export const makeFolder = async (name: string) => { const d = await ask<string | null>("new_folder", { name }); return d ? onDisk(d) : null; };
+/** The folder new papers go in, if one has been chosen, and the dialog that chooses it. */
+export const paperHome = () => ask<string | null>("new_home"), choosePaperHome = () => ask<string | null>("choose_home");
+export const makeFolder = async (name: string) => onDisk(await ask<string>("new_folder", { name }));
 export const chooseFile = async () => at(await ask<Chosen>("choose_file"));
 export const saveAs = async (b: Uint8Array, name: string, title: string) => at(await ask<Chosen>("save_as", { name, title, text: [...b] }));
 export const asked = async () => at(await ask<Chosen>("asked"));

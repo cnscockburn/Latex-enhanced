@@ -58,7 +58,7 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            dressed, trust::trust, files::choose_folder, files::choose_file, files::new_folder, files::save_as, files::recents, files::remember, files::asked, files::read, files::write, files::add, files::remove, files::stamp, files::list,
+            dressed, trust::trust, files::choose_folder, files::choose_file, files::new_home, files::choose_home, files::new_folder, files::save_as, files::recents, files::remember, files::asked, files::read, files::write, files::add, files::remove, files::stamp, files::list,
             git::git_status, git::git_log, git::git_version, git::git_blob, git::git_commit, git::git_init, git::git_identity, git::git_remote, git::git_fetch, git::git_merge, git::git_join, git::git_past, git::git_between, git::git_milestones, git::git_mark, git::git_unmark, git::git_push,
             spare::spare_get, spare::spare_put, spare::spare_drop,
             tex::tex_make, tex::tex_stop, tex::tex_read, tex::tex_save, tex::save_zip, tex::open_saved

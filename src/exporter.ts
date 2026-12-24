@@ -1,0 +1,84 @@
+/** Getting the paper out: what to check first, the PDF, and the files a journal asks for. */
+import { el } from "./render";
+import { checks, type Check, type Facts, type Point, type Rules } from "./ready";
+
+/** What a journal's .zip would hold. */
+export interface Parcel { has: string[]; notes: number; send(withNotes: boolean): Promise<string | null> }
+export interface ExportDesk {
+  name: string; /** Identifies the paper, for remembering its rules. */ id: string; dirty(): boolean;
+  /** Whether LaTeX can be used here. */ press: boolean; pages(): number;
+  facts(): Promise<Omit<Facts, "rules">>;
+  /** Makes the PDF. False if LaTeX couldn't. */ make(): Promise<boolean>;
+  /** Asks where, and gives the path it was saved to. */ pdf(): Promise<string | null>; parcel(): Promise<Parcel | null>;
+  preview(): void; go(p: Point): void; open(path: string, show?: boolean): void;
+}
+const button = (cls: string, run: () => void, ...x: (Node | string)[]) => { const b = el("button", cls, ...x); b.type = "button"; b.onclick = run; return b; };
+const many = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
+/** What each state is called, and the lines that draw its mark. */
+const MARK: Record<Check["state"], [string, string]> = { ok: ["M4 10.500l4 4 8-9", "Fine"], look: ["M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14M10 9.500v4M10 6.700v.01", "Worth a look"], fix: ["M10 3 2.500 16.500h15zM10 8v4M10 14.200v.01", "To fix"], wait: ["M5 10h10", "Not checked"] };
+const mark = (d: string) => { const g = el("span"); g.setAttribute("aria-hidden", "true"); g.innerHTML = `<svg viewBox="0 0 20 20"><path d="${d}"/></svg>`; return g; };
+
+export class Exporter {
+  private box = el("dialog", "map export");
+  private x!: ExportDesk;
+  private rules: Rules = { limit: 0, blind: false };
+  private list = el("div", "x-list"); private side = el("aside", "tell");
+  private turn = 0; private making = false; private keepNotes = false; private said = new Map<string, Node[]>();
+  constructor(private back: () => void) {
+    document.body.append(this.box); this.box.setAttribute("aria-label", "Export");
+    this.box.addEventListener("cancel", () => setTimeout(this.back));
+  }
+  get open() { return this.box.open; }
+  private close() { this.box.close(); this.back(); }
+  show(x: ExportDesk) {
+    if (this.box.open) return;
+    this.x = x; this.said.clear(); this.rules = { limit: 0, blind: false };
+    try { this.rules = { ...this.rules, ...JSON.parse(localStorage.getItem(`rules:${x.id}`) ?? "{}") }; } catch { /* start afresh */ }
+    this.list.replaceChildren(el("p", "quiet", "Checking the paper…")); this.side.replaceChildren();
+    this.box.replaceChildren(el("div", "map-in", el("header", "", el("div", "", el("h2", "", "Export"), el("p", "", x.name)), el("div", "map-do", button("act", () => this.close(), "Close"))), el("div", "lib-body", el("div", "", this.rule(), this.list), this.side)));
+    this.box.showModal();
+    void this.draw().then(() => { this.side.querySelector<HTMLElement>("button")?.focus({ preventScroll: true }); if (x.press && !x.dirty() && !x.pages()) void this.make(); });
+  }
+  private keep() { try { localStorage.setItem(`rules:${this.x.id}`, JSON.stringify(this.rules)); } catch { /* private window */ } void this.draw(); }
+  private rule() {
+    const limit = el("input"), blind = el("input");
+    limit.type = "number"; limit.min = "0"; limit.step = "100"; limit.value = this.rules.limit ? String(this.rules.limit) : ""; limit.placeholder = "None"; limit.onchange = () => { this.rules.limit = Math.max(0, Math.round(Number(limit.value) || 0)); this.keep(); };
+    blind.type = "checkbox"; blind.checked = this.rules.blind; blind.onchange = () => { this.rules.blind = blind.checked; this.keep(); };
+    return el("div", "tk-rules", el("h3", "", "Checks"), el("label", "", "Word limit ", limit), el("label", "", blind, "Blind review: look for anything that names you"));
+  }
+  private async make() {
+    if (this.making) return;
+    this.making = true; this.tell("pdf", "Making the PDF…"); void this.draw();
+    const good = await this.x.make().catch(() => false);
+    this.making = false; this.tell("pdf", ...(good ? [] : ["LaTeX couldn’t make the PDF. The preview lists the problems. ", button("act", () => this.go({ say: "", go: "pdf" }), "See the problems")]));
+    if (this.box.open) void this.draw();
+  }
+  private go(p: Point) { this.box.close(); this.back(); this.x.go(p); }
+  private tell(where: string, ...what: (Node | string)[]) { this.said.set(where, what.map((w) => (typeof w === "string" ? document.createTextNode(w) : w))); const n = this.side.querySelector(`[data-said="${where}"]`); n?.replaceChildren(...this.said.get(where)!); }
+  private line(where: string) { const p = el("p", "quiet x-said", ...(this.said.get(where) ?? [])); p.dataset.said = where; p.setAttribute("role", "status"); return p; }
+  private async draw() {
+    const n = ++this.turn, x = this.x, [facts, parcel] = await Promise.all([x.facts(), x.parcel().catch(() => null)]);
+    if (n !== this.turn || !this.box.open) return;
+    const list = checks({ ...facts, rules: this.rules }), fix = list.filter((c) => c.state === "fix").length, look = list.filter((c) => c.state === "look").length;
+    const row = (p: Point) => (p.go || p.at !== undefined ? button("tk-main", () => { if (p.go === "pdf" && !facts.problems) void this.make(); else this.go(p); }, p.say) : el("p", "", p.say));
+    this.list.replaceChildren(el("p", "tk-sum", fix ? `${many(fix, "thing")} to fix${look ? `, and ${look} to look at` : ""}. You can still export.` : look ? `Nothing has to be fixed. ${many(look, "thing")} to look at.` : list.some((c) => c.state === "wait") ? "No problems found so far." : "No problems found."),
+      ...list.map((c) => {
+        const loud = c.points.filter((p) => !p.quiet), quiet = c.points.filter((p) => p.quiet), rest = [...loud.slice(4), ...quiet], first = loud.slice(0, 4);
+        const more = rest.length ? el("details", "", el("summary", "", first.length ? `${rest.length} more` : "Show them"), ...rest.map(row)) : null;
+        return el("div", `tk-check is-${c.state}`, el("span", "tk-mark", mark(MARK[c.state][0])), el("div", "", el("p", "", el("b", "", c.name), el("span", "sr-only", `. ${MARK[c.state][1]}.`), ` ${c.name === "PDF" && this.making ? "Being made now" : c.say}`), ...first.map(row), ...(more ? [more] : [])));
+      }));
+    const busy = document.activeElement instanceof HTMLElement ? document.activeElement.dataset.k : undefined, pages = x.pages(), drop = el("input");
+    const act = (k: string, name: string, run: () => Promise<string | null>, doing: string, show: boolean) => {
+      const b = button("act r-go", () => void (async () => {
+        b.disabled = true; this.tell(k, doing);
+        try { const at = await run(); this.tell(k, ...(at ? [`Saved as ${at.split(/[\\/]/).pop()} `, button("act", () => x.open(at, show), show ? "Show in folder" : "Open")] : ["Not saved, because no file was chosen."])); } catch (e) { this.tell(k, (e as Error).message); }
+        b.disabled = false; void this.draw();
+      })(), name); b.dataset.k = k; b.disabled = !x.press; return b;
+    };
+    drop.type = "checkbox"; drop.checked = !this.keepNotes; drop.onchange = () => { this.keepNotes = !drop.checked; };
+    this.side.replaceChildren(
+      el("section", "", el("h3", "", "PDF"), el("p", "", x.press ? (pages ? many(pages, "page") + "." : "To read, print or share.") : "This needs the Windows app, which uses the LaTeX on your computer."), act("pdf", "Save the PDF…", () => x.pdf(), "Making the PDF…", false), ...(x.press ? [button("act", () => { this.box.close(); x.preview(); }, "Open the preview")] : []), this.line("pdf")),
+      el("section", "", el("h3", "", "Files for a journal"), el("p", "", "Journals and arXiv ask for the files behind the PDF. This puts the ones your paper uses in a .zip." + (x.press ? "" : " It needs the Windows app too.")), ...(parcel ? [el("ul", "", ...parcel.has.map((t) => el("li", "", t))), ...(parcel.notes ? [el("label", "check", drop, `Leave out ${parcel.notes === 1 ? "the task or note" : `the ${parcel.notes} tasks and notes`} kept in the paper`)] : [])] : []), act("zip", "Save the files…", async () => (parcel ? parcel.send(this.keepNotes) : null), "Making the PDF and packing the files…", true), this.line("zip")));
+    if (busy) this.side.querySelector<HTMLElement>(`[data-k="${busy}"]`)?.focus({ preventScroll: true });
+  }
+}

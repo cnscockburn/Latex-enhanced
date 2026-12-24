@@ -136,8 +136,8 @@ export function pasted(text: string, state?: EditorState): string | null {
 }
 
 // --- putting it in, and taking it back ---
-interface Last { from: number; to: number; raw: string; caret: number; at: number }
-const made = StateEffect.define<Last>();
+interface Last { from: number; to: number; raw: string; caret: number; at: number; /** Told when it is taken back. */ back?(): void }
+export const made = StateEffect.define<Last>();
 const last = StateField.define<Last | null>({ create: () => null, update: (v, tr) => tr.effects.find((e) => e.is(made))?.value ?? (tr.docChanged || tr.selection ? null : v) });
 export function write(view: EditorView, t: Typed, ch: string) {
   const s = view.state, { to: head, empty } = s.selection.main, base = spec(t);
@@ -152,6 +152,7 @@ export function write(view: EditorView, t: Typed, ch: string) {
 const takeBack: Command = (view) => {
   const l = view.state.field(last), s = view.state.selection.main;
   if (!l || !s.empty || s.head !== l.at) return false;
+  l.back?.();
   view.dispatch({ changes: { from: l.from, to: l.to, insert: l.raw }, selection: { anchor: l.caret }, annotations: exact.of(true), userEvent: "delete.backward", scrollIntoView: true });
   return true;
 };
