@@ -2,11 +2,9 @@
 
 Latex-enhanced runs on Windows 10 and 11.
 
-> No release has been published yet. Until there is one, [run it from the code](#run-it-from-the-code).
-
 ## Install the app
 
-1. Download the file ending in `-setup.exe` from the project's [releases](https://github.com/cnscockburn/Latex-enhanced/releases).
+1. Download the file ending in `-setup.exe` from the [latest release](https://github.com/cnscockburn/Latex-enhanced/releases/latest).
 2. Run it. It installs for you alone and doesn't ask for an administrator password.
 3. The installer isn't signed, so Windows may warn you the first time. Choose "More info", then "Run anyway".
 
