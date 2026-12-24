@@ -1,4 +1,5 @@
 /** Works out what is left to do before a paper is sent. Pure: it is told what it can't see for itself. */
+import { unfilled } from "./print";
 import { cleanDoi } from "./crossref";
 import { drawsOf, lostDiagrams } from "./diagrams";
 import type { Flag } from "./flags";
@@ -39,6 +40,9 @@ export function checks(f: Facts): Check[] {
   const put = (name: string, state: Check["state"], say: string, points: Point[] = []) => out.push({ name, state, say, points });
   put("Tasks", open.length ? "look" : "ok", open.length ? `${many(open.length, "task")} not done` : "All done", open.map(note));
   put("Suggested edits", edits.length ? "look" : "ok", edits.length ? `${many(edits.length, "edit")} not accepted or rejected` : "None left", edits.map(note));
+  const blank: Point[] = ["title", "affiliation"].flatMap((k) => { const x = d.fields.get(k); return x && unfilled(text.slice(x.from, x.to)) ? [{ say: k === "title" ? "The title is still “Untitled”" : "Where you work is not filled in", at: d.objs.find((o) => o.kind === "title")?.from ?? x.from }] : []; });
+  const dear = text.slice(d.bodyFrom, d.bodyTo).search(/^Dear \[name\]/m); if (dear >= 0) blank.push({ say: "“Dear [name]” needs a name", at: d.bodyFrom + dear });
+  if (blank.length) put("Not filled in", "fix", `${many(blank.length, "gap")} would show in the PDF`, blank);
   if (printed.length) put("Comments that print", "fix", `${many(printed.length, "comment")} would show in the PDF`, printed.map(note));
   const gaps = f.flags.filter((x) => x.rule === "gap" || x.rule === "twice").length;
   put("Editing flags", gaps ? "fix" : f.flags.length ? "look" : "ok", f.flags.length ? many(f.flags.length, "flag") : "None left", f.flags.length ? [{ say: "Go through them", go: "flags" }] : []);

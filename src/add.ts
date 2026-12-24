@@ -17,7 +17,7 @@ import { figureOf } from "./diagrams";
 import { figure, fileStem } from "./pictures";
 import { safe } from "./piece";
 import { picture, type Picture } from "./images";
-import { regionAt, wrapAt } from "./parse";
+import { regionAt, wrapAt, type Doc } from "./parse";
 import { aligns, readTable } from "./paste";
 import { blankGraph, type Change } from "./plot";
 import { el, math, richText } from "./render";
@@ -48,9 +48,21 @@ const ghost = ViewPlugin.fromClass(class {
   update(u: ViewUpdate) { this.deco = this.build(u.view); }
   build(v: EditorView) {
     const { head, empty } = v.state.selection.main, d = v.state.field(model).doc, l = v.state.doc.lineAt(head);
-    if (!v.hasFocus || quiet || !empty || l.text.trim() || l.from <= d.bodyFrom || l.from >= d.bodyTo || d.gaps.includes(l.from)) return Decoration.none;
+    const says = new Map(this.blanks(v, d));
+    const mark = () => Decoration.set([...says].sort((a, b) => a[0] - b[0]).map(([at, t]) => Decoration.line({ class: "ghost", attributes: { "data-ghost": t } }).range(at)));
+    if (!v.hasFocus || quiet || !empty || l.text.trim() || l.from <= d.bodyFrom || l.from >= d.bodyTo || d.gaps.includes(l.from)) { if (v.hasFocus) says.delete(l.from); return mark(); }
     const env = l.number > 1 ? /^\s*\\begin\{([^}]*)\}/.exec(v.state.doc.line(l.number - 1).text)?.[1] : undefined;
-    return Decoration.set(Decoration.line({ class: "ghost", attributes: { "data-ghost": env && env !== "document" ? ENVS[env] ?? `Write the ${env}` : "Write, or press / to add something" } }).range(l.from));
+    says.set(l.from, env && env !== "document" ? ENVS[env] ?? `Write the ${env}` : "Write, or press / to add something");
+    return mark();
+  }
+  /** Parts of the paper with nothing in them yet say so, so that it is clear where to write. */
+  private blanks(v: EditorView, d: Doc): [number, string][] {
+    const { doc } = v.state, out: [number, string][] = [], near = (p: number) => p >= v.viewport.from && p <= v.viewport.to;
+    /** The first empty line below that shows, if there is nothing else before `stop`. */
+    const under = (n: number, stop: RegExp) => { let at = -1; for (; n <= doc.lines; n++) { const l = doc.line(n); if (l.from >= d.bodyTo || stop.test(l.text)) return at; if (l.text.trim()) { if (/^\\label\{[^}]*\}$/.test(l.text.trim())) continue; return -1; } if (at < 0 && !d.gaps.includes(l.from)) at = l.from; } return at; };
+    for (const w of d.wraps) if (/^h[1-3]$/.test(w.style) && near(w.from)) { const at = under(doc.lineAt(w.to).number + 1, /^\s*\\(chapter|section|appendix|bibliography|begin\{thebib|printbib)/); if (at >= 0) out.push([at, "Write this section"]); }
+    for (let n = doc.lineAt(v.viewport.from).number, last = doc.lineAt(Math.min(v.viewport.to, d.bodyTo)).number; n <= last; n++) { const env = /^\s*(?:\\begin\{([a-z]+)\}|\\(abstract)\{)\s*$/.exec(doc.line(n).text), k = env?.[1] ?? env?.[2]; if (!k || !(k in ENVS)) continue; const at = under(n + 1, /^\s*(\\end\{|\}\s*$)/); if (at >= 0) out.push([at, ENVS[k]]); }
+    return out;
   }
 }, { decorations: (p) => p.deco });
 

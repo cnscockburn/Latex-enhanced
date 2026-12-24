@@ -72,13 +72,21 @@ fn sum(files: &[PathBuf]) -> String { mark(&files.iter().map(|p| format!("{}{}",
 #[derive(Serialize)]
 pub struct Made { /** There are new pages. */ pdf: bool, log: String, miktex: bool, seconds: f32, passes: u32, /** What the reference program said, if it failed. */ refs: Option<String> }
 
-/// Runs one program to its end, unless it is stopped or takes far too long.
-fn run(p: &Press, mut c: Command, limit: u64) -> Res<bool> {
+/// What the files in a folder come to: the logs, and everything. Each is asked itself, because Windows
+/// leaves the folder's own list out of date while a file is being written.
+fn weight(out: &Path) -> (u64, u64) {
+    fs::read_dir(out).into_iter().flatten().flatten().filter_map(|e| Some((e.path().extension().is_some_and(|x| x == "log"), fs::metadata(e.path()).ok()?.len()))).fold((0, 0), |(l, a), (log, n)| (if log { l + n } else { l }, a + n))
+}
+/// More than any paper writes. A loop can fill a disk in the time it is given.
+fn swollen(was: u64, (logs, all): (u64, u64)) -> bool { logs > 40_000_000 || all > was + 600_000_000 }
+
+/// Runs one program to its end, unless it is stopped, takes far too long or writes far too much in `out`.
+fn run(p: &Press, mut c: Command, limit: u64, out: &Path) -> Res<bool> {
     c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(&mut c, 0x0800_0000); // no console window
     c.env("NoDefaultCurrentDirectoryInExePath", "1"); // never a program found in the paper's folder
-    let start = Instant::now();
+    let (start, was, mut turn) = (Instant::now(), weight(out).1, 0u32);
     if p.stop.load(Ordering::SeqCst) { return Err(STOPPED.into()); }
     *p.child.lock().unwrap() = Some(c.spawn().map_err(told)?);
     loop {
@@ -87,7 +95,9 @@ fn run(p: &Press, mut c: Command, limit: u64) -> Res<bool> {
             let child = held.as_mut().unwrap();
             if let Some(s) = child.try_wait().map_err(told)? { *held = None; return Ok(s.success()); }
             let late = start.elapsed().as_secs() > limit;
-            if late || p.stop.load(Ordering::SeqCst) {
+            turn += 1;
+            let flood = turn % 25 == 0 && swollen(was, weight(out));
+            if late || flood || p.stop.load(Ordering::SeqCst) {
                 // LaTeX starts programs of its own, which would outlive it.
                 #[cfg(windows)]
                 {
@@ -99,7 +109,8 @@ fn run(p: &Press, mut c: Command, limit: u64) -> Res<bool> {
                 let _ = child.kill();
                 let _ = child.wait();
                 *held = None;
-                return Err(if late { "LaTeX was stopped after several minutes. Something in the paper may be causing an endless loop.".into() } else { STOPPED.into() });
+                if flood { for f in fs::read_dir(out).into_iter().flatten().flatten().map(|e| e.path()).filter(|f| f.extension().is_some_and(|x| x == "log" || x == "pdf")) { let _ = fs::remove_file(f); } }
+                return Err(if flood { "LaTeX was stopped because it was writing far more than a paper needs. Something in the paper may be causing an endless loop.".into() } else if late { "LaTeX was stopped after several minutes. Something in the paper may be causing an endless loop.".into() } else { STOPPED.into() });
             }
         }
         std::thread::sleep(Duration::from_millis(40));
@@ -139,7 +150,7 @@ fn draw(press: &Press, x: &Paper, source: &str, engine: &str, get: bool, trusted
         at.push(sep); at.push(&dir); at.push(sep);
         let mut c = latex(&exe, engine, get, &x.cwd, &own);
         c.env("TEXINPUTS", &at).arg(format!("{stem}.tex"));
-        let ran = run(press, c, if get { 900 } else { 120 });
+        let ran = run(press, c, if get { 900 } else { 120 }, &dir);
         for ext in ["tex", "aux", "out", "toc", "bcf", "run.xml"] { let _ = fs::remove_file(file(ext)); }
         if let Err(e) = ran { let _ = fs::remove_file(file("pdf")); return Err(e); }
     }
@@ -181,7 +192,7 @@ fn build(press: &Press, x: &Paper, engine: &str, get: bool, trusted: bool, tell:
     let typeset = || {
         let mut c = latex(&exe, engine, get, &x.cwd, &own);
         c.args(["-synctex=1"]).arg(format!("./{}", x.file));
-        run(press, c, limit)
+        run(press, c, limit, &x.out)
     };
     let (between, pdf, log) = (["aux", "toc", "lof", "lot", "out", "bbl", "ind"], x.made("pdf"), x.made("log"));
     let fresh = |p: &Path| when(p).is_some_and(|t| t >= start);
@@ -220,14 +231,14 @@ fn build(press: &Press, x: &Paper, engine: &str, get: bool, trusted: bool, tell:
                         at.push(if cfg!(windows) { ";" } else { ":" });
                         c.current_dir(&x.out).env("BIBINPUTS", &at).env("BSTINPUTS", &at).arg(&x.stem);
                     }
-                    if run(press, c, limit)? { let _ = fs::write(&seen, &now); }
+                    if run(press, c, limit, &x.out)? { let _ = fs::write(&seen, &now); }
                     else { refs = Some(words(&x.made("blg"))); }
                 }
             }
         }
     }
     if fresh(&x.made("idx")) {
-        if let Some(exe) = program("makeindex") { let mut c = Command::new(exe); c.current_dir(&x.out).arg(&x.stem); run(press, c, 60)?; }
+        if let Some(exe) = program("makeindex") { let mut c = Command::new(exe); c.current_dir(&x.out).arg(&x.stem); run(press, c, 60, &x.out)?; }
     }
     // Numbers and references settle after a pass or two more.
     loop {
@@ -325,6 +336,17 @@ mod tests {
         (top.join("paper"), top.join("cache"))
     }
     fn make(d: &Path, c: &Path) -> Made { build(&Press::default(), &paper(d.into(), "main.tex", c).unwrap(), "pdflatex", false, false, &|_| {}).unwrap() }
+    #[test]
+    fn stops_a_paper_that_writes_without_end() {
+        if program("pdflatex").is_none() { return; }
+        let (d, c) = set("flood");
+        fs::write(d.join("main.tex"), "\\documentclass{article}\n\\begin{document}\n\\loop\\iftrue\\message{flood flood flood flood flood flood flood flood flood flood flood flood}\\repeat\n\\end{document}\n").unwrap();
+        let p = paper(d.clone(), "main.tex", &c).unwrap();
+        let e = build(&Press::default(), &p, "pdflatex", false, false, &|_| {}).err().unwrap();
+        assert!(e.contains("far more than a paper needs"), "{e}");
+        assert!(weight(&p.out).0 < 1_000_000);
+        let _ = fs::remove_dir_all(d.parent().unwrap());
+    }
     #[test]
     fn makes_pages_with_references_and_leaves_the_folder_alone() {
         if program("pdflatex").is_none() { return; }

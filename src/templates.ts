@@ -31,6 +31,7 @@ export function start(t: Template, o: { title: string; author: string; example: 
   return new Map(t.files.map(([path, raw]) => {
     let s = raw.replaceAll("\r\n", "\n");
     s = o.example ? s.replace(/^%%(example|end)\n/gm, "") : s.replace(/^%%example\n[\s\S]*?^%%end\n/gm, "\n").replace(/\n{3,}(?=\\end\{document\})/, "\n\n\n").replace(/(\\label\{ch:.*\})\s+$/, "$1\n\n");
+    if (!o.example) s = s.replace("Dear Dr Patel,", "Dear [name],");
     return [path, s.replaceAll("@title@", () => say(o.title, "Untitled")).replaceAll("@author@", () => say(o.author, ""))];
   }));
 }

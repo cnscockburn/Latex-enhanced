@@ -74,6 +74,7 @@ A LaTeX editor whose main goal is to be beautiful to read and a pleasure to writ
 ## Watch out
 
 - Each colour has one meaning, listed at the top of `src/style.css`: blue (`--link`, `--accent`, `--sel`) is something to click or where you are, `--bad` a problem, `--flag` something to look at (tasks, notes, spelling), `--ins` added or done, `--plan` planned. Anything else is ink or grey, and colour is never the only sign. The paper’s words are in `--serif` and the app’s own in `--app`.
+- Choosing one of a few is always a `.seg` strip, and on or off is always a tick box. Don’t style another. Words that only show what to write are placeholders (`::placeholder`, `.cm-placeholder`, `.ghost`, `.unfilled`): slanted and pale, and an example starts “For example,”. Words a new paper starts with that would print go in `unfilled()` in `src/print.ts`, so that they look unfilled and Export lists them.
 - Text sizes, corners and shadows come from the scale at the top of `src/style.css` (`--small`, `--ui`, `--lead`, `--r1` to `--r3`, `--lift`, `--over`). The main action on a screen is one solid button (`r-go` or `tk-first`); everything else is a link.
 - Anything drawn in the page with `role="button"` hides its insides from screen readers. Give it a name that says what is in it (`spoken()` in `src/render.ts`), or make it a group.
 - Styles share one namespace. Search `src/style.css` for a class before using its name: `.chip`, `.p-head` and `.ghost` once clashed.
@@ -82,4 +83,6 @@ A LaTeX editor whose main goal is to be beautiful to read and a pleasure to writ
 - The app has a content security policy in `src-tauri/tauri.conf.json`. A new outside service has to be added to `connect-src`, or it fails only in the app.
 - Maths fonts need their own `@font-face` without `unicode-range`, or root signs and tall brackets vanish. The packaged Libertinus Math has had them removed, so `src/fonts/` holds the full font. Calligraphic letters come from STIX Two Math (`src/temml.css`).
 - CodeMirror puts spacer images beside hidden commands, and lines can wrap at them. `src/style.css` takes them out of the flow with `position: absolute`. Never use `display: none` on them, or on a line's `<br>`: `coordsAtPos` then answers 0, the cursor vanishes there, and `here()` lights the wrong section.
+- People type and paste anything. `tests/weird.test.ts` feeds broken papers to everything that reads one, so add new readers to `jobs` there. Escape the paper’s own words before building a pattern from them, and read what a macro stands for only through `unfold()` in `src/parse.ts`, because macros can call each other without end.
+- The `whole` filter in `src/editor.ts` takes out a second `\begin{document}` or `\end{document}`: LaTeX prints nothing after the first.
 - The `inside` filter in `src/editor.ts` keeps the cursor between `bodyFrom` and `bodyTo`. Text typed after `\end{document}` would be hidden and never printed.

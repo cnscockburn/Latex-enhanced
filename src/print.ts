@@ -24,6 +24,8 @@ export function refText(o: Pick<Obj, "keys">, cmd: string, d: Doc): { text: stri
   return { text, missing: !n.length || n.some((x) => x === undefined) };
 }
 
+/** Words a new paper starts with until its own are written. They would print, so they are shown as gaps and Export lists them. */
+export const unfilled = (t: string) => /^\s*Untitled\s*$|Your department and institution|Your university|\[name\]/.test(t);
 /** Author names, and affiliations, from the many ways templates write them. Thanks notes stay in the source. */
 export function byline(src: string): { people: string[]; places: string[] } {
   let s = src.replace(/(?<!\\)%.*\n?\s*/g, "");
@@ -54,7 +56,7 @@ export function spelled(src: string, d: Doc): string {
   let s = src;
   for (const x of d.macros.matchAll(/\\DeclareMathOperator(\*?)\s*\{?\\([a-zA-Z]+)\}?\s*\{([^{}]*)\}/g)) s = s.replace(new RegExp(`\\\\${x[2]}(?![a-zA-Z])`, "g"), () => `\\operatorname${x[1]}{${x[3]}}`);
   // A command can stand for others, but not for ever.
-  for (let n = 0; n < 200; n++) {
+  for (let n = 0; n < 200 && s.length < 20000; n++) {
     let hit = false;
     for (const m of s.matchAll(/\\([a-zA-Z]+)/g)) {
       const def = d.defs.get(m[1]);

@@ -137,9 +137,9 @@ export class MathForm implements Form {
       b.onclick = () => this.put(x);
       return b;
     };
-    if (list.length) { this.palette.replaceChildren(el("div", "sym-tabs", el("span", "quiet", "Press Tab to insert the first")), el("div", "chips named", ...list.map(chip))); return; }
+    if (list.length) { this.palette.replaceChildren(el("div", "sym-said", el("span", "quiet", "Press Tab to insert the first")), el("div", "chips named", ...list.map(chip))); return; }
     const tabs = GROUPS.map((g, i) => { const b = el("button", "", g.name); b.type = "button"; b.setAttribute("aria-pressed", String(i === this.group)); b.onmousedown = (e) => e.preventDefault(); b.onclick = () => { this.group = i; this.draw(); }; return b; });
-    this.palette.replaceChildren(el("div", "sym-tabs", ...tabs), el("div", `chips${this.group ? "" : " tall"}`, ...GROUPS[this.group].list.map(chip)));
+    this.palette.replaceChildren((() => { const t = el("div", "seg sym-tabs", ...tabs); t.setAttribute("role", "group"); t.setAttribute("aria-label", "Kind of symbol"); return t; })(), el("div", `chips${this.group ? "" : " tall"}`, ...GROUPS[this.group].list.map(chip)));
   }
 }
 
@@ -206,7 +206,7 @@ export class PictureForm implements Form {
     this.range.type = "range"; this.range.min = "10"; this.range.max = "100"; this.range.step = "5"; this.range.setAttribute("aria-label", "Width");
     this.range.oninput = () => { host.put(setShare(host.src(), Number(this.range.value) / 100), "input.control"); this.sync(); };
     const snap = ([["Third", 0.33], ["Half", 0.5], ["Three quarters", 0.75], ["Full", 1]] as const).map(([name, v]) => { const b = act(name, () => { host.put(setShare(host.src(), v), "input.control"); this.sync(); }); b.className = ""; b.dataset.v = String(v); return b; });
-    this.snaps = el("div", "set words", ...snap); this.snaps.setAttribute("role", "group"); this.snaps.setAttribute("aria-label", "Width");
+    this.snaps = el("div", "seg", ...snap); this.snaps.setAttribute("role", "group"); this.snaps.setAttribute("aria-label", "Width");
     this.dom.append(...(this.caption ? [row("Caption", this.caption.dom)] : []), this.one, this.many, this.beside, this.wide.dom);
     this.one.append(el("div", "p-row", this.name, change), el("div", "width", el("label", "p-row", this.size, this.range), this.snaps));
     undoKeys(this.dom, host, () => this.sync());

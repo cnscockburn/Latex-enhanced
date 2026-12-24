@@ -577,18 +577,33 @@ const inside = EditorState.transactionFilter.of((tr) => {
   if (!d || !d.bodyFrom || d.objs.some((o) => o.from === m.from && o.to === m.to)) return tr;
   const { doc } = tr.startState, taken = (from: number, to: number) => d.objs.some((o) => o.block && o.dFrom <= to && from <= o.dTo) || d.hides.some((h) => h.block && h.from <= from && to <= h.to);
   const last = doc.lineAt(d.bodyTo).from === d.bodyTo ? Math.max(d.bodyFrom, d.bodyTo - 1) : d.bodyTo;
-  const first = () => { for (let l = doc.lineAt(d.bodyFrom + 1); l.from < d.bodyTo; l = doc.line(l.number + 1)) if (l.text.trim() && !taken(l.from, l.to)) return l.from; return last; };
+  const first = () => { for (let l = doc.lineAt(d.bodyFrom + 1); l.from < d.bodyTo; l = doc.line(l.number + 1)) if (l.text.trim() && !taken(l.from, l.to)) return Math.max(l.from, d.bodyFrom); return last; };
   const keep = (p: number) => (p > last ? last : p < d.bodyFrom ? Math.min(first(), last) : p);
   return keep(m.anchor) === m.anchor && keep(m.head) === m.head ? tr : [tr, { selection: { anchor: keep(m.anchor), head: keep(m.head) }, sequential: true }];
 });
+
+/** Said when something typed or pasted was left out. */
+export const leftOut = StateEffect.define<string>();
+/** LaTeX prints nothing after the first \\end{document}, so a second one can't be typed or pasted into the text. */
+const whole = EditorState.transactionFilter.of((tr) => {
+  if (!tr.docChanged || !tr.startState.field(model).doc.bodyFrom) return tr;
+  const cuts: { from: number; to: number }[] = [], now = tr.newDoc;
+  tr.changes.iterChangedRanges((_a, _b, from, to) => {
+    const at = Math.max(0, from - 20);
+    for (const m of now.sliceString(at, Math.min(now.length, to + 20)).matchAll(/\\(?:begin|end)[ \t]*\{document\}/g)) { const a = at + m.index, b = a + m[0].length; if (a < to && b > from && a >= (cuts.at(-1)?.to ?? 0)) cuts.push({ from: a, to: b }); }
+  });
+  return cuts.length ? [tr, { changes: cuts, effects: leftOut.of("Left out \\begin{document} or \\end{document}. The paper already has both"), sequential: true }] : tr;
+});
+/** A whole paper copied from elsewhere: only what it prints is pasted. */
+const bodyOnly = (t: string) => { const m = /\\begin\{document\}([\s\S]*?)(?:\\end\{document\}|$)/.exec(t); return m ? m[1].trim() : t; };
 
 const selectBody: Command = (view) => { const d = view.state.field(model).doc; view.dispatch({ selection: { anchor: Math.min(d.bodyFrom ? d.bodyFrom + 1 : 0, d.bodyTo), head: d.bodyTo }, userEvent: "select" }); return true; };
 const noMarks = (t: string) => t.replace(/[\ue000\ue002][^\n]*\n|\n?[\ue001\ue003]/g, "").replace(/[\ue000-\ue003]/g, "");
 
 export function extensions() {
   return [
-    sealed, modes, model, guard, tidy, inside,
-    EditorView.clipboardInputFilter.of(noMarks), EditorView.clipboardOutputFilter.of(noMarks), mouse, history(), drawSelection(), caret, EditorView.lineWrapping,
+    sealed, modes, model, whole, guard, tidy, inside,
+    EditorView.clipboardInputFilter.of((t) => bodyOnly(noMarks(t))), EditorView.clipboardOutputFilter.of(noMarks), mouse, history(), drawSelection(), caret, EditorView.lineWrapping,
     EditorView.scrollMargins.of(() => ({ top: 78, bottom: 40 })), // clear of the bar at the top
     EditorView.contentAttributes.of({ spellcheck: "false", "aria-label": "Document" }),
     Prec.high(keymap.of([

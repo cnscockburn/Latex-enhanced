@@ -27,6 +27,8 @@ Trust covers the folder from then on, including what others later push to it.
 | Files disguised as a repository inside a paper | Git took settings from them | Never taken as a repository |
 | Rules or data for biber in a paper | Ran code when the pages were made | Waits for trust |
 | LuaLaTeX papers | Ran Lua when the pages were made | Waits for trust |
+| A paper that writes without end | Could fill the disk for four minutes | Stopped once its log passes 40 MB or its files 600 MB |
+| Commands that each use another several times | Froze the page, Word export and Plan | Written out only so far, then shown as code |
 | What the page can reach | Could make or delete any kind of file in an open folder | Only the kinds a paper is made of |
 
 Tried, and already safe: leaving the paper's folder by `..`, links, short names or streams; reaching `.git`; script in maths, text or macros; endless macros; programs planted beside the paper for LaTeX to find; LaTeX writing outside its folder; the window being sent to another site; the page reaching other sites.

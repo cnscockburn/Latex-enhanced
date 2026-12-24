@@ -59,7 +59,7 @@ export class Find {
     for (const i of [this.what, this.to]) { i.type = "text"; i.spellcheck = false; i.autocomplete = "off"; i.setAttribute("aria-label", i.placeholder); }
     this.what.oninput = () => { this.look(true); }; this.to.oninput = () => this.draw();
     this.news.setAttribute("role", "status");
-    const pick = (k: "case" | "whole" | "code", name: string, title: string) => { const b = button("f-opt", () => { this.opts[k] = !this.opts[k]; b.setAttribute("aria-pressed", String(this.opts[k])); this.look(true); this.what.focus(); }, name); b.title = title; b.setAttribute("aria-pressed", "false"); return b; };
+    const pick = (k: "case" | "whole" | "code", name: string, title: string) => { const i = el("input"), b = el("label", "f-opt", i, name); i.type = "checkbox"; i.onchange = () => { this.opts[k] = i.checked; this.look(true); }; b.title = title; return b; };
     this.box.setAttribute("role", "search"); this.box.setAttribute("aria-label", "Find and replace");
     this.box.append(
       el("div", "f-top", this.what, button("act", () => this.close(), "Close")), this.to,

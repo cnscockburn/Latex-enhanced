@@ -151,7 +151,7 @@ export function closeBrace(s: string, i: number, end = s.length, open = "{", shu
 }
 
 function findEnd(s: string, name: string, from: number, end: number): [number, number] | null {
-  const esc = name.replace(/\*/g, "\\*");
+  const esc = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const re = new RegExp(`(?<!\\\\)%.*|\\\\(begin|end)\\{${esc}\\}`, "g");
   re.lastIndex = from;
   let depth = 1;
@@ -191,7 +191,16 @@ export function expand(src: string, d: Doc): string | null {
   const args: string[] = [];
   if (def.opt !== undefined) { if (src[i] === "[") { const n = closeBrace(src, i, src.length, "[", "]"); args.push(src.slice(i + 1, n - 1)); i = n; } else args.push(def.opt); }
   while (args.length < def.nargs) { const n = closeBrace(src, i); if (n < 0) return null; args.push(src.slice(i + 1, n - 1)); i = n; }
-  return def.body.replace(/#(\d)/g, (_, k) => args[Number(k) - 1] ?? "");
+  const out = def.body.replace(/#(\d)/g, (_, k) => args[Number(k) - 1] ?? "");
+  return out.length > 20000 ? null : out;
+}
+let deep = 0, spent = 0;
+/** Reads what a macro stands for. Macros can ask for each other without end, so after a few it is `or` instead. */
+export function unfold<T>(read: () => T, or: () => T): T {
+  if (!deep) spent = 0;
+  if (deep > 5 || ++spent > 200) return or();
+  deep++;
+  try { return read(); } finally { deep--; }
 }
 
 const CITE = /(?<!\\)%.*|\\(?:no|paren|text|auto|foot|super|full|smart)?[cC]ite[a-zA-Z]*\*?((?:\[[^\]]*\])*)\{([^}]*)\}/g;

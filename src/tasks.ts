@@ -34,7 +34,7 @@ const field = (label: string) => { const a = el("textarea", "tk-area"); a.rows =
 export class Tasks {
   readonly dom = el("div", "find-w");
   open = false;
-  private box = el("section", "find tasks"); private tabs = el("div", "tk-tabs"); private make = el("div", "tk-make"); private chips = el("div", "f-opts");
+  private box = el("section", "find tasks"); private tabs = el("div", "seg tk-tabs"); private make = el("div", "tk-make"); private chips = el("div", "seg tk-kinds");
   private news = el("p", "f-news"); private list = el("div", "f-list tk-list");
   private tab: Tab = "tasks"; private want = "open"; private byKind = false; private at: number | null = null; private later = 0; private replying = false;
   private id = ""; private gone = new Set<string>(); /** Kinds of flag turned off for this paper. */ private off = new Set<Rule>(); private guide = false;
@@ -135,7 +135,7 @@ export class Tasks {
     // Typing in a row is not interrupted: it is drawn again when you leave the box.
     const on = document.activeElement as HTMLElement | null, inside = !!on && this.list.contains(on), key = inside ? on.dataset.k : undefined, y = this.list.scrollTop;
     if (inside && on.matches("textarea, input[type=text], input[type=number]") && this.typing) return;
-    const n = this.left(), all = this.live(), tab = (t: Tab, name: string, k: number) => { const b = button("tk-tab", () => { this.tab = t; this.at = null; this.news.replaceChildren(); this.light(null); this.draw(); }, name, ...(k ? [el("span", "tk-n", String(k))] : [])); b.setAttribute("role", "tab"); b.setAttribute("aria-selected", String(this.tab === t)); b.setAttribute("aria-controls", "tk-panel"); b.tabIndex = this.tab === t ? 0 : -1; return b; }, held = this.tabs.contains(on);
+    const n = this.left(), all = this.live(), tab = (t: Tab, name: string, k: number) => { const b = button("", () => { this.tab = t; this.at = null; this.news.replaceChildren(); this.light(null); this.draw(); }, name, ...(k ? [el("span", "tk-n", String(k))] : [])); b.setAttribute("role", "tab"); b.setAttribute("aria-selected", String(this.tab === t)); b.setAttribute("aria-controls", "tk-panel"); b.tabIndex = this.tab === t ? 0 : -1; return b; }, held = this.tabs.contains(on);
     this.tabs.replaceChildren(tab("tasks", "Tasks", n), tab("flags", "Editing flags", all.length));
     if (held) this.tabs.querySelector<HTMLElement>("[aria-selected=true]")?.focus({ preventScroll: true });
     this.make.hidden = this.tab !== "tasks"; this.chips.hidden = this.tab !== "tasks";
@@ -151,7 +151,7 @@ export class Tasks {
     const some = kinds.filter(([w]) => w === "open" || count(w));
     if (!some.some(([w]) => w === this.want)) this.want = "open";
     // With one kind of thing in the list there is nothing to choose between.
-    this.chips.replaceChildren(...(some.length > 2 || this.want !== "open" || count("open") < notes.length ? some.map(([w, name]) => { const b = button("f-opt", () => { this.want = w; this.at = null; this.news.replaceChildren(); this.light(null); this.draw(); }, name, el("span", "tk-n", String(count(w)))); b.setAttribute("aria-pressed", String(w === this.want)); return b; }) : []));
+    this.chips.replaceChildren(...(some.length > 2 || this.want !== "open" || count("open") < notes.length ? some.map(([w, name]) => { const b = button("", () => { this.want = w; this.at = null; this.news.replaceChildren(); this.light(null); this.draw(); }, name, el("span", "tk-n", String(count(w)))); b.setAttribute("aria-pressed", String(w === this.want)); return b; }) : []));
     const list = notes.filter((n) => this.fits(n)), groups = new Map<string, Note[]>();
     for (const n of list) { const k = this.byKind ? (n.kind === "todo" ? tagName(n.tag) : n.label) : String(n.region); groups.set(k, [...(groups.get(k) ?? []), n]); }
     const mixed = new Set(list.map((n) => (n.kind === "todo" ? n.tag : n.kind))).size > 1, foot: Node[] = [];

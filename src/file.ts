@@ -1,21 +1,38 @@
 /** Opening and saving, keeping everything the editor did not change exactly as it was. */
+import { runs } from "./diff";
 import type { Git } from "./git";
 import type { Press } from "./pages";
 import { chooseFile, chooseFolder, choosePaperHome, inApp, makeFolder, paperHome, recentPapers, rememberPaper, saveAs } from "./native";
 
-export interface Format { bom: boolean; crlf: boolean }
+/** How a file was written, so that saving changes nothing but the words. */
+export interface Format { bom: boolean; crlf: boolean; /** Saved in the old Windows encoding, not UTF-8. */ old?: boolean; /** Its lines and how each ended, if they didn’t all end the same way. */ mixed?: { lines: string[]; ends: string[] } }
 
+/** What the old Windows encoding has at 0x80 to 0x9f. The rest is the same as Unicode. */
+const HIGH = new Map([...new TextDecoder("windows-1252").decode(Uint8Array.from({ length: 32 }, (_, i) => 128 + i))].map((c, i) => [c, 128 + i]));
 export function decode(bytes: Uint8Array): { text: string; format: Format } {
-  let raw: string;
+  let raw: string, old = false;
+  if ((bytes[0] === 0xff && bytes[1] === 0xfe) || (bytes[0] === 0xfe && bytes[1] === 0xff)) throw new Error("This file is saved as UTF-16, which LaTeX can’t read. Save it as UTF-8 in another editor, then open it here.");
   try { raw = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes); }
-  catch { throw new Error("This file isn’t saved as UTF-8, so opening it here could damage accented letters. Convert it to UTF-8 first."); }
-  const bom = raw.startsWith("\ufeff"), text = bom ? raw.slice(1) : raw;
-  const crlf = text.includes("\r\n");
-  if (/\r(?!\n)/.test(text) || (crlf && /(?<!\r)\n/.test(text))) throw new Error("This file mixes different line endings, so saving it here would change lines you didn’t touch. Convert it to one kind first.");
-  return { text: crlf ? text.replaceAll("\r\n", "\n") : text, format: { bom, crlf } };
+  catch { if (bytes.subarray(0, 4000).includes(0)) throw new Error("This isn’t a text file, so it can’t be opened here."); raw = new TextDecoder("windows-1252").decode(bytes); old = true; }
+  const bom = raw.startsWith("\ufeff"), all = bom ? raw.slice(1) : raw, ends = all.match(/\r\n|\r|\n/g) ?? [], pairs = ends.filter((e) => e === "\r\n").length, crlf = pairs * 2 > ends.length;
+  const text = pairs || all.includes("\r") ? all.replace(/\r\n?/g, "\n") : all;
+  return { text, format: { bom, crlf, ...(old ? { old } : {}), ...(ends.some((e) => e !== (crlf ? "\r\n" : "\n")) ? { mixed: { lines: text.split("\n"), ends } } : {}) } };
 }
 export function encode(text: string, f: Format): Uint8Array<ArrayBuffer> {
-  return new TextEncoder().encode((f.bom ? "\ufeff" : "") + (f.crlf ? text.replaceAll("\n", "\r\n") : text));
+  const end = f.crlf ? "\r\n" : "\n";
+  let out = f.crlf ? text.replaceAll("\n", end) : text;
+  if (f.mixed) {
+    // A line that is still there ends as it did; a new one ends as most of them do.
+    const now = text.split("\n"), ends: string[] = []; let was = 0;
+    for (const r of runs(f.mixed.lines, now)) { if (r.s < 0) { was += r.n; continue; } for (let k = 0; k < r.n; k++) ends.push(r.s ? end : f.mixed.ends[was++] ?? end); }
+    out = now.map((l, i) => (i < now.length - 1 ? l + ends[i] : l)).join("");
+  }
+  if (!f.old) return new TextEncoder().encode((f.bom ? "\ufeff" : "") + out);
+  return Uint8Array.from([...out], (c) => {
+    const n = HIGH.get(c) ?? c.codePointAt(0)!;
+    if (n > 255) throw new Error(`This file is saved in an older encoding (Windows-1252), which has no “${c}”. Remove it, or change the file to UTF-8 in another editor.`);
+    return n;
+  });
 }
 
 interface FileHandle { kind: "file"; name: string; getFile(): Promise<File>; createWritable(): Promise<{ write(d: Uint8Array): Promise<void>; close(): Promise<void> }> }

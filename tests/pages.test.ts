@@ -67,6 +67,9 @@ it("keeps its place when the words of a line have brackets in them", () => {
   // And if it does lose it, the key says where it was.
   expect(readLog(t.replace("(./a.tex", ""), ["main.tex", "a.tex"], new Map([["main.tex", "x"], ["a.tex", "\n\nsee \\ref{k}"]]))[0].path).toBe("a.tex");
 });
+it("says plainly when a paper never ends", () => {
+  expect(readLog("(./main.tex\n./main.tex:3: TeX capacity exceeded, sorry [main memory size=5000000].\nl.3 \\a\n", ["main.tex"])[0]).toMatchObject({ kind: "stop", line: 3, say: "Something here never ends. A command may use itself, or a file may include itself." });
+});
 it("chooses the program a paper is written for", () => {
   expect(["\\usepackage{amsmath}", "\\usepackage{fontspec}", "% !TEX program = lualatex\n", "% \\usepackage{fontspec}", "\\usepackage{luacode}"].map(engineOf)).toEqual(["pdflatex", "xelatex", "lualatex", "pdflatex", "lualatex"]);
 });

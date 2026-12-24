@@ -45,7 +45,7 @@ export class CiteForm {
   constructor(private host: Host) {
     this.ways.setAttribute("role", "radiogroup"); this.ways.setAttribute("aria-label", "How it reads in the text");
     this.ways.onkeydown = (e) => { if (!/^Arrow/.test(e.key)) return; e.preventDefault(); const o = [...this.ways.children].find((b) => b !== document.activeElement) as HTMLElement | undefined; o?.click(); (this.ways.querySelector("[aria-checked=true]") as HTMLElement | null)?.focus({ preventScroll: true }); };
-    this.post = input("Page", "p. 12", (t) => this.put({ post: write(t) })); this.pre = input("Words before it", "see", (t) => this.put({ pre: write(t) }));
+    this.post = input("Page", "For example, p. 12", (t) => this.put({ post: write(t) })); this.pre = input("Words before it", "For example, see", (t) => this.put({ pre: write(t) }));
     this.dom.append(this.ways, el("div", "cite-more", this.post.dom, this.pre.dom));
     keysOf(host, this.dom, () => this.sync());
     this.sync();
