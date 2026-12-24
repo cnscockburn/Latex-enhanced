@@ -2,7 +2,7 @@
 
 A LaTeX editor that shows your paper typeset while you write it. Your `.tex` file stays a normal LaTeX file: the editor only changes the text you edit.
 
-The [docs](docs/index.md) explain how to use it. `npm run docs` makes them into a website in `site/`.
+The [docs](https://cnscockburn.github.io/Latex-enhanced/) explain how to use it. `npm run docs` makes them into a website in `site/`.
 
 Status: early prototype. It opens with a sample paper to try.
 
@@ -12,7 +12,6 @@ For Windows 10 and 11. Download the `-setup.exe` from the latest [release](https
 
 - It isn't signed, so Windows may warn the first time: choose "More info", then "Run anyway".
 - PDFs need LaTeX: [MiKTeX](https://miktex.org/download) or [TeX Live](https://tug.org/texlive/windows.html). Changes needs [Git](https://git-scm.com).
-- While this repository is private, only people invited to it can download a release.
 
 ## Run it from the code
 

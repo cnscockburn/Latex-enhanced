@@ -2,7 +2,7 @@
 
 Latex-enhanced runs on Windows 10 and 11.
 
-> No release has been published yet, and the project is private for now. Until that changes, only people invited to it can get the app, by building it from the code.
+> No release has been published yet. Until there is one, [run it from the code](#run-it-from-the-code).
 
 ## Install the app
 
@@ -27,9 +27,11 @@ You can write without LaTeX, but making a PDF and drawing diagrams need it. Inst
 
 ## Run it from the code
 
-You need [Node.js](https://nodejs.org), [Rust](https://rustup.rs) and the Visual Studio C++ build tools.
+You need [Git](https://git-scm.com), [Node.js](https://nodejs.org), [Rust](https://rustup.rs) and the Visual Studio C++ build tools.
 
 ```
+git clone https://github.com/cnscockburn/Latex-enhanced
+cd Latex-enhanced
 npm install
 npm run app
 ```
