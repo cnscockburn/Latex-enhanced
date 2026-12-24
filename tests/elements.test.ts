@@ -49,6 +49,11 @@ describe("cross-references", () => {
     const at = (b: string, kind = "Figure", c = false) => { const r = refSource({ kind }, "k", b, c); return b.slice(0, b.length - r.cut) + r.insert; };
     expect([at("see "), at("see Figure "), at("in ", "Equation"), at("in ", "Table", true), at("Done. ", "Table", true), at("Section~", "Section")]).toEqual(["see Figure~\\ref{k}", "see Figure~\\ref{k}", "in equation~\\eqref{k}", "in \\cref{k}", "Done. \\Cref{k}", "Section~\\ref{k}"]);
   });
+  it("leaves the kind out only when it has just been said", () => {
+    const at = (b: string) => { const r = refSource({ kind: "Section" }, "k", b, false); return b.slice(0, b.length - r.cut) + r.insert; };
+    expect(at("As Huygens showed and ")).toBe("As Huygens showed and Section~\\ref{k}");
+    expect(at("Sections~\\ref{a} and ")).toBe("Sections~\\ref{a} and~\\ref{k}");
+  });
   it("makes short labels", () => expect(slug("The $x$ of Élan \\& the Many Other Things")).toBe("elan-many-other"));
 });
 

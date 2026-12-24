@@ -228,6 +228,8 @@ export class Panel {
   }
 
   /** Lines the column up with the thing it describes. */
+  /** The page has just moved to show something new: fit the column to where it is now. */
+  refit() { this.unfit = true; this.place(); }
   place() { this.main.requestMeasure({ key: "panel", read: () => { if (this.unfit) this.fit(); return this.top(); }, write: (t) => this.move(t) }); }
   /** Same, before the next frame, so focusing the column can never scroll the page. */
   private placeNow() { if (this.unfit) this.fit(); this.move(this.top()); }

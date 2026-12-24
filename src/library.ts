@@ -72,7 +72,7 @@ export class Library {
     if (this.lit && !this.items.some((i) => i.name === this.lit)) this.lit = null;
     const on = (document.activeElement as HTMLElement | null)?.dataset.name;
     this.grid.replaceChildren(...groups.flatMap(([name, list]) => (list.length ? [el("h3", "", name), el("div", "shelf", ...list.map((i) => this.tile(i)))] : [])));
-    if (!shown.length) this.grid.append(el("p", "quiet", q ? "Nothing matches" : this.x.canKeep ? "Drop a picture here to add it" : "No pictures in this folder"));
+    if (!shown.length && (q || this.x.pictures)) this.grid.append(el("p", "quiet", q ? "Nothing matches" : this.x.canKeep ? "Drop a picture here to add it" : "No pictures in this folder"));
     if (!this.x.pictures) this.grid.prepend(el("p", "", "Only one file is open, so its pictures can’t be shown. ", button("act", () => { this.close(); this.x.folder(); }, "Choose the paper’s folder")));
     if (on) this.grid.querySelector<HTMLElement>(`[data-name="${CSS.escape(on)}"]`)?.focus();
     this.tell();

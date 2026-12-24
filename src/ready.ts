@@ -44,7 +44,9 @@ export function checks(f: Facts): Check[] {
   if (!f.press) put("PDF", "wait", "Needs the Windows app");
   else if (!f.problems) put("PDF", "wait", "Not made since the last change", [{ say: "Make the PDF", go: "pdf" }]);
   else {
-    const bad = f.problems.filter((p) => p.kind !== "look"), wide = f.problems.filter((p) => p.kind === "look");
+    // A missing label or reference is listed once, under the citations.
+    const listed = (p: Problem) => !!p.key && f.issues.some((i) => i.text.includes(`“${p.key}”`));
+    const bad = f.problems.filter((p) => p.kind !== "look" && !listed(p)), wide = f.problems.filter((p) => p.kind === "look");
     put("PDF", bad.length ? "fix" : wide.length ? "look" : "ok", bad.length ? many(bad.length, "problem") : wide.length ? `${many(wide.length, "line")} running into the margin` : "No problems", [...bad, ...wide].slice(0, 12).map((p) => ({ say: p.say, go: "pdf" })));
   }
   put("Citations and cross-references", f.issues.some((i) => /doesn’t exist|isn’t in/.test(i.text)) ? "fix" : f.issues.length ? "look" : "ok", f.issues.length ? `${many(f.issues.length, "thing")} to check` : "All in order", f.issues.map((i) => ({ say: i.text, at: i.at })));

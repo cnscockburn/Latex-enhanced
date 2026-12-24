@@ -138,6 +138,12 @@ it("puts a task beside its paragraph and folds its lines away", () => {
   expect(a.host).toBe(s.indexOf("Two starts")); expect(s.slice(a.fold!, a.to)).toBe("\n% TODO: a\n%   > b");
   expect(aim.host).toBeNull();
 });
+it("lists a missing label once", () => {
+  const s = wrap("See \\ref{fig:none}."), d = parse(s), miss = (key: string) => ({ kind: "stop" as const, say: `Nothing is labelled “${key}”.`, miss: "label" as const, key, raw: "" });
+  const pdf = (keys: string[]) => checks({ text: s, doc: d, notes: [], flags: [], issues: survey(s, d, "main.tex", []).issues, rules: { limit: 0, blind: false }, words: 2, slips: 0, problems: keys.map(miss), press: true, pictures: [], missing: [] }).find((c) => c.name === "PDF");
+  expect(pdf(["fig:none"])?.state).toBe("ok");
+  expect(pdf(["fig:none", "fig:other"])).toMatchObject({ state: "fix", say: "1 problem" });
+});
 it("gathers what is left before submitting", () => {
   const s = wrap("Our previous work was good.\n% TODO: finish\n\n\\todo{shown}\n\nSee \\ref{fig:none}.\n\n\\section*{Acknowledgements}\nThanks.", "\\title{T}\\author{Ana Reyes}\n"), d = parse(s);
   const run = (limit: number, blind: boolean) => new Map(checks({ text: s, doc: d, notes: readNotes(s, d), flags: flagsIn("", parse(""), []), issues: survey(s, d, "main.tex", []).issues, rules: { limit, blind }, words: 120, slips: 0, problems: null, press: false, pictures: ["a.png"], missing: [] }).map((c) => [c.name, c]));

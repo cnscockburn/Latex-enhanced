@@ -171,8 +171,9 @@ export class Pages {
     const ask = stop.filter((p) => p.trust), trusting = ask.length ? [el("p", "pg-get", button("act r-go", () => void d?.press.trust().then((yes) => { if (yes) void this.make(); }), "Trust this folder…"), el("span", "quiet", "Only do this if you made the paper or know who did."))] : [];
     this.list.replaceChildren(...part("Needs permission", [...ask.map((p) => row("stop", p.say, [])), ...trusting]), ...part("Not installed", [...need.map((p) => row("need", p.say, [])), ...get]), ...part("Errors", stop.filter((p) => !p.trust).map((p) => row("stop", p.say, [p]))), ...gaps.flat(), ...part("Lines that run into the margin", look.map((p) => row("look", `By ${p.over} mm`, [p]))));
     const n = this.list.querySelectorAll(".pg-row").length, hard = [...need, ...stop].map((p) => `${p.say}${p.path}`).join("|");
-    this.trouble = n; this.look.hidden = !n; this.look.textContent = many(n, "problem"); this.look.classList.toggle("bad", !!hard);
-    this.unfold(!!n && ((!!hard && hard !== this.known) || !this.list.hidden)); this.known = hard;
+    this.trouble = n; this.look.hidden = !n; this.look.textContent = [...(ask.length ? ["Needs permission"] : []), ...(n > ask.length ? [many(n - ask.length, "problem")] : [])].join(", "); this.look.classList.toggle("bad", !!hard);
+    // It opens by itself only when there are no pages to look at.
+    this.unfold(!!n && ((!!hard && hard !== this.known && !this.good) || !this.list.hidden)); this.known = hard;
   }
   // --- the pages themselves ---
   private async lay(bytes: Uint8Array<ArrayBuffer>) {

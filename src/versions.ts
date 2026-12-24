@@ -31,7 +31,7 @@ const many = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 /** An unchanged heading line, with its label. */
 const HEAD = /^\s*\\(?:chapter|(?:sub){0,2}section)\*?\{(?:[^{}\n]|\{[^{}\n]*\})*\}[ \t]*(?:\n?[ \t]*\\label\{[^}\n]*\})?[ \t]*\n/;
 /** One changed passage as it reads, with what went struck out and what came underlined. */
-export function drawPassage(p: Passage, path: string, text: string, doc: Doc): { code: boolean; nodes: (Node | string)[] } {
+export function drawPassage(p: Passage, path: string, text: string, doc: Doc, whole = false): { code: boolean; nodes: (Node | string)[] } {
   // The abstract is prose, so its wrapping isn’t shown unless that is what changed.
   const plain = /\\(begin|end)\{abstract\}/, abstract = /\.tex$/i.test(path) && p.pieces.some((x) => plain.test(x.t)) && p.pieces.every((x) => !x.s || !plain.test(x.t));
   if (abstract) p = { ...p, pieces: p.pieces.map((x) => ({ ...x, t: x.t.replace(/\s*\\(begin|end)\{abstract\}\s*/g, "") })) };
@@ -42,7 +42,7 @@ export function drawPassage(p: Passage, path: string, text: string, doc: Doc): {
   const draw = (x: Piece, first: boolean, last: boolean): Node | string => {
     // Long stretches that didn't change are cut short, keeping the words beside the change.
     let t = x.t;
-    if (!x.s && t.length > 260) { const l = t.slice(0, 110).replace(/\S*$/, ""), r = t.slice(-110).replace(/^\S*/, ""); t = `${first ? "" : l}… ${last ? "" : r}`; if ((t.match(/(?<!\\)\$/g)?.length ?? 0) % 2 || /\\[a-z]*\s*…|\{[^}]*…/.test(t)) t = x.t; }
+    if (!whole && !x.s && t.length > 260) { const l = t.slice(0, 110).replace(/\S*$/, ""), r = t.slice(-110).replace(/^\S*/, ""); t = `${first ? "" : l}… ${last ? "" : r}`; if ((t.match(/(?<!\\)\$/g)?.length ?? 0) % 2 || /\\[a-z]*\s*…|\{[^}]*…/.test(t)) t = x.t; }
     const body: Node = code ? document.createTextNode(t) : richText(t, doc), inside = !code && t.trim() && !body.textContent!.trim() ? document.createTextNode(t) : body;
     return x.s ? el(x.s < 0 ? "del" : "ins", "", inside) : el("span", "", inside);
   };
@@ -373,7 +373,7 @@ export class Versions {
       for await (const s of trace(p.text, p.path, { log: (q) => x.git.past(q), version: (id) => x.git.version(id), text: (rev, q) => text(x.git.blob(rev, q)) })) {
         if (n !== this.turn || !this.box.open) return;
         const v = s.v, body = el("div", "s-body"), list2 = s.was === null ? [] : compare(s.was, s.now), named = v && this.marksOn(v.id);
-        for (const q of list2.length ? list2 : [{ pieces: [{ t: s.now, s: 0 as const }], at: 0 }]) { const { code, nodes } = drawPassage(q, p.path, "", x.doc); body.append(el("div", `v-p${code ? " code" : ""}`, ...nodes)); }
+        for (const q of list2.length ? list2 : [{ pieces: [{ t: s.now, s: 0 as const }], at: 0 }]) { const { code, nodes } = drawPassage(q, p.path, "", x.doc, s.was === null); body.append(el("div", `v-p${code ? " code" : ""}`, ...nodes)); }
         list.append(el("li", "", el("div", "s-head", el("h3", "", v ? named || v.title || "No message" : "Not in a saved version yet"), el("p", "quiet", [v && ago(v.when), v && v.email !== st.email ? v.who : "", s.was === null ? "first written" : ""].filter(Boolean).join(", ")), ...(k++ && s.now.trim() !== p.text.trim() ? [button("act", () => { this.close(); p.use(s.now); }, "Restore this wording")] : [])), body));
       }
       if (n === this.turn) more.textContent = k === 1 ? "It hasn’t changed since it was written." : "";

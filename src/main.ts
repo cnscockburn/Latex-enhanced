@@ -454,7 +454,7 @@ async function parcel(): Promise<Parcel | null> {
 }
 peek(view);
 onChecked(() => { paintRefs(view.contentDOM, view.state.field(model).doc); panel.judged(); view.requestMeasure(); });
-onFocusPanel((fresh) => { touched = true; panel.update(); panel.focus(fresh); refresh(); keepClear(); });
+onFocusPanel((fresh) => { touched = true; panel.update(); panel.focus(fresh); refresh(); keepClear(); if (fresh) requestAnimationFrame(() => requestAnimationFrame(() => panel.refit())); });
 
 /** In a narrow window the column sits along the bottom: scroll whatever it edits out from under it. */
 function keepClear() {
@@ -751,7 +751,7 @@ function scene(): Scene {
   const title = (i: number) => sheets[i].title.replace(/\\[a-z]+|[\\{}$]/gi, "") || sheets[i].path;
   const label = (t: string) => unique(`sec:${slug(t)}`, doc.labels), safeTitle = (t: string) => t.replace(/(?<!\\)([%#&_])/g, "\\$1");
   return {
-    doc, text, root: paper.root, name: paper.place?.name ?? paper.root, missing, now: fileNow(), fresh: new Set(paper.place ? [...have].filter((p) => !paper.parts.has(p)) : []), edited: new Set(dirty ? changed().map(([p]) => p) : []),
+    doc, text, root: paper.root, words: counts().total, name: paper.place?.name ?? paper.root, missing, now: fileNow(), region: here(), fresh: new Set(paper.place ? [...have].filter((p) => !paper.parts.has(p)) : []), edited: new Set(dirty ? changed().map(([p]) => p) : []),
     loose: [...new Set([...paper.loose, ...paper.gone.keys()])].filter((p) => !have.has(p)).sort(),
     files: paper.place ? true : { name: "Choose the paper’s folder to use other files", run: () => void attempt(findFolder) },
     go: (x) => { if (x.kind === "bib") toRefs(); else if (x.kind === "setup") scrollTo(0, 0); else if (x.region) jump(x.region); else goTo(x.path, x.at); },

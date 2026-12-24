@@ -256,7 +256,7 @@ export class GraphForm implements Form {
     this.caption = captionSpan(host.src()) ? caption(host, "What the graph shows") : null;
     this.axes = [this.axis("x", "Horizontal axis"), this.axis("y", "Vertical axis")];
     const add = (coords: boolean) => () => { this.put(addSeries(host.src(), coords)); this.sync(); [...this.lines.querySelectorAll<HTMLElement>(".line")].at(-1)?.querySelector<HTMLElement>(".points input, .body textarea")?.focus({ preventScroll: true }); };
-    this.dom.append(...(this.caption ? [row("Caption", this.caption.dom)] : []), ...this.axes.map((a) => a.dom), el("p", "p-note", "Leave a number empty to fit the data."), this.grid.dom, el("h3", "g-head", "What is drawn"), this.lines, el("p", "adds", act("Add points", add(true)), act("Add a formula", add(false))));
+    this.dom.append(el("h3", "g-head", "What is drawn"), this.lines, el("p", "adds", act("Add points", add(true)), act("Add a formula", add(false))), ...(this.caption ? [row("Caption", this.caption.dom)] : []), ...this.axes.map((a) => a.dom), el("p", "p-note", "Leave a number empty to fit the data."), this.grid.dom);
     undoKeys(this.dom, host, () => this.sync());
     this.sync();
   }

@@ -168,7 +168,9 @@ export class Adder {
     const hit = list.filter((t) => (q || !t.deep) && fits(q, `${t.name} ${t.also}`) && rank(t) < 3).sort((a, b) => (q ? rank(a) - rank(b) : 0));
     if (hit.length || !/\s/.test(q)) return hit.map((t) => row(t, ""));
     const [first, ...rest] = q.split(/\s+/);
-    return list.filter((t) => t.args && `${t.name} ${t.also}`.toLowerCase().split(" ").some((x) => x.startsWith(first.toLowerCase()))).sort((a, b) => Number(b.also.split(" ").includes(first.toLowerCase())) - Number(a.also.split(" ").includes(first.toLowerCase()))).slice(0, 1).map((t) => row(t, rest.join(" ")));
+    // Its own name counts for more than another word for it: “table 4 × 3” is a table, not a reference to one.
+    const f = first.toLowerCase(), near = (t: Thing) => (t.name.toLowerCase() === f ? 0 : t.also.split(" ").includes(f) ? 1 : t.name.toLowerCase().startsWith(f) ? 2 : 3);
+    return list.filter((t) => t.args && terms(t).some((x) => x.startsWith(f))).sort((a, b) => near(a) - near(b)).slice(0, 1).map((t) => row(t, rest.join(" ")));
   }
   /** Takes the /words back out, leaving no trace in undo. */
   private cut() {

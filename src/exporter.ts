@@ -61,15 +61,15 @@ export class Exporter {
     if (n !== this.turn || !this.box.open) return;
     const list = checks({ ...facts, rules: this.rules }), fix = list.filter((c) => c.state === "fix").length, look = list.filter((c) => c.state === "look").length;
     const row = (p: Point) => (p.go || p.at !== undefined ? button("tk-main", () => { if (p.go === "pdf" && !facts.problems) void this.make(); else this.go(p); }, p.say) : el("p", "", p.say));
-    this.list.replaceChildren(el("p", "tk-sum", fix ? `${many(fix, "thing")} to fix${look ? `, and ${look} to look at` : ""}. You can still export.` : look ? `Nothing has to be fixed. ${many(look, "thing")} to look at.` : list.some((c) => c.state === "wait") ? "No problems found so far." : "No problems found."),
+    this.list.replaceChildren(el("p", "tk-sum", fix ? `${fix === 1 ? "1 check needs" : `${fix} checks need`} fixing${look ? `, and ${look} ${look === 1 ? "is" : "are"} worth a look` : ""}. You can still export.` : look ? `Nothing has to be fixed. ${look === 1 ? "1 check is" : `${look} checks are`} worth a look.` : list.some((c) => c.state === "wait") ? "No problems found so far." : "No problems found."),
       ...list.map((c) => {
-        const loud = c.points.filter((p) => !p.quiet), quiet = c.points.filter((p) => p.quiet), rest = [...loud.slice(4), ...quiet], first = loud.slice(0, 4);
+        const loud = c.name === "PDF" && this.making ? [] : c.points.filter((p) => !p.quiet), quiet = c.points.filter((p) => p.quiet), rest = [...loud.slice(4), ...quiet], first = loud.slice(0, 4);
         const more = rest.length ? el("details", "", el("summary", "", first.length ? `${rest.length} more` : "Show them"), ...rest.map(row)) : null;
         return el("div", `tk-check is-${c.state}`, el("span", "tk-mark", mark(MARK[c.state][0])), el("div", "", el("p", "", el("b", "", c.name), el("span", "sr-only", `. ${MARK[c.state][1]}.`), ` ${c.name === "PDF" && this.making ? "Being made now" : c.say}`), ...first.map(row), ...(more ? [more] : [])));
       }));
     const busy = document.activeElement instanceof HTMLElement ? document.activeElement.dataset.k : undefined, pages = x.pages(), drop = el("input");
     const act = (k: string, name: string, run: () => Promise<string | null>, doing: string, show: boolean) => {
-      const b = button("act r-go", () => void (async () => {
+      const b = button(k === "zip" ? "act r-go second" : "act r-go", () => void (async () => {
         b.disabled = true; this.tell(k, doing);
         try { const at = await run(); this.tell(k, ...(at ? [`Saved as ${at.split(/[\\/]/).pop()} `, button("act", () => x.open(at, show), show ? "Show in folder" : "Open")] : ["Not saved, because no file was chosen."])); } catch (e) { this.tell(k, (e as Error).message); }
         b.disabled = false; void this.draw();

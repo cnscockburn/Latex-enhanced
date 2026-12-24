@@ -545,12 +545,29 @@ const sealed = EditorState.transactionFilter.of((tr) => {
 /** The file a position is in, if it isn't the main one. */
 export const fileAt = (d: Doc, pos: number): string | null => [...d.files, ...d.tails].filter((f) => f.open <= pos && pos <= f.close).sort((a, b) => b.open - a.open)[0]?.path ?? null;
 
+/** After an equation, table or figure the cursor is drawn on the line below it, where typing goes, instead of as tall as the thing itself. */
+const below = [
+  EditorView.editorAttributes.compute(["selection", model], (state) => { const s = state.selection.main; return { class: s.empty && state.field(model).doc.objs.some((o) => o.block && o.dTo === s.head) ? "below" : "" }; }),
+  EditorView.updateListener.of((u) => { if (u.geometryChanged) { const at = `${u.view.contentDOM.offsetLeft}px`; if (u.view.dom.style.getPropertyValue("--text") !== at) u.view.dom.style.setProperty("--text", at); } }),
+];
+/** The cursor stays in the paper: what comes before the text and after \end{document} is hidden, and nothing typed there would be seen or printed. */
+const inside = EditorState.transactionFilter.of((tr) => {
+  if (!tr.selection || !tr.isUserEvent("select")) return tr;
+  const d = tr.docChanged ? null : tr.startState.field(model).doc, m = tr.selection.main;
+  if (!d || !d.bodyFrom || d.objs.some((o) => o.from === m.from && o.to === m.to)) return tr;
+  const { doc } = tr.startState, taken = (from: number, to: number) => d.objs.some((o) => o.block && o.dFrom <= to && from <= o.dTo) || d.hides.some((h) => h.block && h.from <= from && to <= h.to);
+  const last = doc.lineAt(d.bodyTo).from === d.bodyTo ? Math.max(d.bodyFrom, d.bodyTo - 1) : d.bodyTo;
+  const first = () => { for (let l = doc.lineAt(d.bodyFrom + 1); l.from < d.bodyTo; l = doc.line(l.number + 1)) if (l.text.trim() && !taken(l.from, l.to)) return l.from; return last; };
+  const keep = (p: number) => (p > last ? last : p < d.bodyFrom ? Math.min(first(), last) : p);
+  return keep(m.anchor) === m.anchor && keep(m.head) === m.head ? tr : [tr, { selection: { anchor: keep(m.anchor), head: keep(m.head) }, sequential: true }];
+});
+
 const selectBody: Command = (view) => { const d = view.state.field(model).doc; view.dispatch({ selection: { anchor: Math.min(d.bodyFrom ? d.bodyFrom + 1 : 0, d.bodyTo), head: d.bodyTo }, userEvent: "select" }); return true; };
 const noMarks = (t: string) => t.replace(/[\ue000\ue002][^\n]*\n|\n?[\ue001\ue003]/g, "").replace(/[\ue000-\ue003]/g, "");
 
 export function extensions() {
   return [
-    sealed, model, guard, tidy,
+    sealed, model, guard, tidy, inside, below,
     EditorView.clipboardInputFilter.of(noMarks), EditorView.clipboardOutputFilter.of(noMarks), mouse, history(), drawSelection(), EditorView.lineWrapping,
     EditorView.scrollMargins.of(() => ({ top: 78, bottom: 40 })), // clear of the bar at the top
     EditorView.contentAttributes.of({ spellcheck: "false", "aria-label": "Document" }),

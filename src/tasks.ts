@@ -147,7 +147,7 @@ export class Tasks {
       this.light(null); this.compose(); this.want = "open"; this.apply([c.change], "Suggested edit added.");
     };
     this.piece?.destroy();
-    this.piece = new Piece({ src: () => now, put: (t) => { now = t; }, at: () => 0, doc: () => this.doc, undo: () => {}, redo: () => {}, done: save }, { span: (t) => ({ from: 0, to: t.length }), label: "New wording", words: true, ghost: "Leave empty to suggest deleting it" });
+    this.piece = new Piece({ src: () => now, put: (t) => { now = t; }, at: () => 0, doc: () => this.doc, undo: () => {}, redo: () => {}, done: save }, { span: (t) => ({ from: 0, to: t.length }), label: "New wording", words: true, keys: [{ key: "Enter", run: () => { save(); return true; } }], ghost: "Leave empty to suggest deleting it" });
     why.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); save(); } };
     this.make.replaceChildren(el("div", "tk-draft", el("span", "p-label", "Change these words to what you would rather they said"), this.piece.dom, why, el("div", "tk-do", button("act tk-first", save, "Save the suggestion"), button("act", () => { this.light(null); this.compose(); }, "Cancel"))));
     this.piece.focus();
