@@ -198,7 +198,7 @@ export class Adder {
       { group: W, name: "Quotation", also: "quote block", face: face("“", "big"), run: () => env("quote") },
       { group: W, name: "Task", also: "todo to do comment reminder source check reword expand ask", face: face("☐"), hint: "never printed", args: true, run: (a) => this.task(a) },
       { group: W, name: "Suggested edit", also: "change reword rewrite revise propose track changes", face: face("±"), hint: "never printed", run: () => this.shop.suggest() },
-      { group: W, name: "Note", also: "comment reminder private remark", face: face("✎"), hint: "or type %%", run: () => this.note() },
+      { group: W, name: "Note", deep: true, also: "comment reminder private remark", face: face("✎"), hint: "or type %%", run: () => this.note() },
       { group: W, name: "Aim of this section", deep: true, also: "purpose goal point plan", face: face("◎"), run: () => this.aim() },
       { group: S, name: "Equation", also: "maths math formula display align", face: face("∑", "big"), run: () => this.put("\\begin{equation}\n  x = y\n\\end{equation}", true) },
       { group: S, name: "Table", also: "grid cells tabular rows", face: draw("M5 6.5h18M5 11h18M5 21.5h18M5 16.2h18M12 11v10.5"), hint: "or /table 4 × 3", args: true, run: (a) => { const m = /(\d+)\s*(?:[x×*,]|by)?\s*(\d+)?/i.exec(a); if (!m) { this.pickSize(); return; } this.put(blankTable(Math.min(60, Number(m?.[1] ?? 4)), Math.max(1, Math.min(12, Number(m?.[2] ?? 3)))), true, { packages: ["booktabs"] }); } },

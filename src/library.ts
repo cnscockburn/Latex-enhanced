@@ -62,8 +62,14 @@ export class Library {
   private frame() {
     const n = (f: (i: Item) => boolean) => this.items.filter(f).length, lost = n((i) => i.missing), used = n((i) => !i.missing && !!i.uses.length), spare = n((i) => !i.uses.length);
     const file = el("input"); file.type = "file"; file.multiple = true; file.accept = ".png,.jpg,.jpeg,.pdf"; file.hidden = true; file.onchange = () => this.take([...(file.files ?? [])]);
-    const sub = this.x.pictures ? [lost ? `${lost} missing` : "", used ? `${used} in the paper` : "", spare ? `${spare} not used` : ""].filter(Boolean).join(", ") || "None yet" : `${mentions(this.x.text).length} in the paper`;
-    this.box.replaceChildren(el("div", "map-in", el("header", "", el("div", "", el("h2", "", "Pictures"), el("p", "", `${this.x.name}: ${sub}`)), el("div", "map-do", ...(this.x.canKeep ? [file, button("act", () => file.click(), "Add pictures")] : []), button("act", () => this.close(), "Close"))), el("div", "lib-find", this.q, this.news), el("div", "lib-body", this.grid, this.side)));
+    const sub = this.x.pictures ? [lost ? `${lost} missing` : "", used ? `${used} in the paper` : "", spare ? `${spare} not used` : ""].filter(Boolean).join(", ") || "None yet" : `${mentions(this.x.text).length || "none"} in the paper`;
+    this.box.replaceChildren(el("div", "map-in", el("header", "", el("div", "", el("h2", "", "Pictures"), el("p", "", `${this.x.name}: ${sub}`)), el("div", "map-do", ...(this.x.canKeep ? [file, button("act", () => file.click(), "Add pictures")] : []), button("act", () => this.close(), "Close"))), ...(this.items.length && this.x.pictures ? [el("div", "lib-find", this.q, this.news), el("div", "lib-body", this.grid, this.side)] : [this.news, this.none(() => file.click())])));
+  }
+  /** What to do when there are no pictures to show. */
+  private none(pick: () => void) {
+    const x = this.x, n = mentions(x.text).length;
+    return x.pictures ? el("div", "v-none", el("p", "", x.canKeep ? "This paper has no pictures yet. Drop PNG, JPEG or PDF files here, or choose them." : "There are no pictures in this folder."), ...(x.canKeep ? [button("act r-go", pick, "Add pictures")] : []))
+      : el("div", "v-none", el("p", "", `Only ${x.name} is open. ${n ? "Open the folder it is in to see its pictures, rename them and add more." : "Open the folder it is in to add pictures and see them here."}`), button("act r-go", () => { this.close(); x.folder(); }, "Choose the paper’s folder"));
   }
   private draw() {
     const q = this.q.value, shown = this.items.filter((i) => fits(q, `${i.name} ${i.uses.map((u) => `${u.label} ${u.caption}`).join(" ")}`));

@@ -256,7 +256,7 @@ export class GraphForm implements Form {
     this.caption = captionSpan(host.src()) ? caption(host, "What the graph shows") : null;
     this.axes = [this.axis("x", "Horizontal axis"), this.axis("y", "Vertical axis")];
     const add = (coords: boolean) => () => { this.put(addSeries(host.src(), coords)); this.sync(); [...this.lines.querySelectorAll<HTMLElement>(".line")].at(-1)?.querySelector<HTMLElement>(".points input, .body textarea")?.focus({ preventScroll: true }); };
-    this.dom.append(el("h3", "g-head", "What is drawn"), this.lines, el("p", "adds", act("Add points", add(true)), act("Add a formula", add(false))), ...(this.caption ? [row("Caption", this.caption.dom)] : []), ...this.axes.map((a) => a.dom), el("p", "p-note", "Leave a number empty to fit the data."), this.grid.dom);
+    this.dom.append(el("h3", "g-head", "What is drawn"), this.lines, el("p", "adds", act("Add points", add(true)), act("Add a formula", add(false))), ...(this.caption ? [row("Caption", this.caption.dom)] : []), el("details", "g-more", el("summary", "", "Axes and grid"), ...this.axes.map((a) => a.dom), el("p", "p-note", "Leave a number empty to fit the data."), this.grid.dom));
     undoKeys(this.dom, host, () => this.sync());
     this.sync();
   }
@@ -313,7 +313,7 @@ export class GraphForm implements Form {
   }
   private line(k: number, more: boolean): HTMLElement {
     const host = this.host, now = () => readPlot(host.src())?.series[k], coords = !!now()?.coords, key = el("span", `swatch c${Math.min(k, 3)}`), bad = el("p", "p-note");
-    const name = field("Name, printed beside it", () => words(now()?.name ?? ""), (t) => this.put(setLegend(host.src(), k, latex(t))), "half");
+    const name = field("Name on the graph", () => words(now()?.name ?? ""), (t) => this.put(setLegend(host.src(), k, latex(t))), "half"); name.i.placeholder = "None";
     const show = check("Show it in the graph", (yes) => this.put(seriesOption(host.src(), k, "draw", yes ? null : "none"))), join = check("Join the points with a line", (yes) => this.put(seriesOption(host.src(), k, "only marks", yes ? null : "")));
     const body = el("textarea"), points = new Points((w) => this.put(setPairs(host.src(), k, w)), (rows) => this.columns(k, rows)), hold = (t: string) => { bad.textContent = t; bad.classList.toggle("bad", !!t); };
     body.rows = 1; body.spellcheck = false;

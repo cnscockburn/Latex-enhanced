@@ -5,6 +5,7 @@
 import { defaultKeymap, history, historyKeymap, deleteCharBackward, deleteCharForward } from "@codemirror/commands";
 import { Annotation, EditorSelection, EditorState, Prec, StateEffect, StateField, type Range, type SelectionRange, type Text, type TransactionSpec } from "@codemirror/state";
 import { Decoration, drawSelection, EditorView, keymap, WidgetType, type Command, type DecorationSet } from "@codemirror/view";
+import { modeOf, modes } from "./mode";
 import { MARKS } from "./project";
 import { parse, regionAt, wrapAt, type Doc, type Hole, type Obj, type Span, type Wrap } from "./parse";
 import type { Change } from "./plot";
@@ -78,17 +79,27 @@ class NoteTag extends WidgetType {
   ignoreEvent() { return true; }
 }
 /** New words of a suggested edit, beside the old ones. */
+/** New words with the spaces that part them from the words around: words put in bring their own, words put in place of others need one before. */
+const apart = (now: string, added: boolean, words: Node) => el("span", "edit-new", !added || /^\s/.test(now) ? " " : "", words, /\s$/.test(now) ? " " : "");
 class NewWords extends WidgetType {
-  constructor(readonly now: string, readonly n: Note, readonly d: Doc) { super(); }
-  eq(w: NewWords) { return w.now === this.now && w.n.now === this.n.now; }
+  constructor(readonly now: string, readonly n: Note, readonly d: Doc, readonly added: boolean) { super(); }
+  eq(w: NewWords) { return w.now === this.now && w.n.now === this.n.now && w.added === this.added; }
   toDOM(view: EditorView) {
     const b = el("span", "edit-now", this.now.trim() ? richText(this.now.trim(), this.d) : "✕");
     b.setAttribute("role", "button"); b.title = "Suggested edit. Click to accept or reject"; b.setAttribute("aria-label", this.now.trim() ? `Suggested instead: ${b.textContent}` : "Suggested: delete these words");
     b.onclick = () => { const p = view.posAtDOM(b), n = notesIn(view.state).find((x) => drawnIn(x) && x.on!.from <= p && p <= x.on!.to && x.now === this.n.now); if (n) noteDesk.show(n.from); };
-    return b;
+    // The space goes with the line before if the new words begin a line.
+    return apart(this.now, this.added, b);
   }
   ignoreEvent() { return true; }
 }
+/** New words that are still being written, with nothing to click yet. */
+class Coming extends WidgetType {
+  constructor(readonly now: string, readonly d: Doc, readonly added: boolean) { super(); }
+  eq(w: Coming) { return w.now === this.now && w.added === this.added; }
+  toDOM() { return apart(this.now, this.added, el("span", "edit-now", richText(this.now.trim(), this.d))); }
+}
+export const newWords = (now: string, d: Doc, added: boolean): WidgetType => new Coming(now, d, added);
 const FLAG = "M5.5 17V3.5M5.5 4h9l-2.200 3.250L14.500 10.500h-9", PENCIL = "M4 16l.8-3.4L13.200 4.200a1.300 1.300 0 0 1 1.900 0l.7.7a1.300 1.300 0 0 1 0 1.900L7.400 15.200z";
 /** What a flag in the margin stands for, in words. */
 export const flagSays = (n: Note) => (n.kind === "edit" ? `Suggested edit${n.text ? `: ${n.text}` : ""}` : `${n.done ? "Done" : n.label}: ${n.text || "nothing written yet"}`);
@@ -119,7 +130,7 @@ function sessionFor(o: Obj, d: Doc, text: (r: Span) => string, key?: string): Se
   const s: Session = { uid: nextUid++, kind: o.kind, from: o.from, to: o.to, title: objName(o), fields: [own], key };
   if (o.kind === "cite") {
     own.label = "In the text";
-    s.title = "Reference";
+    s.title = "Citation";
     const missing: string[] = [];
     for (const k of o.keys ?? []) { const b = d.bib.get(k); if (b) s.fields.push({ from: b.from, to: b.to, label: b.entry ? `In ${fileAt(d, b.from) ?? "the bibliography"}` : "In the reference list" }); else missing.push(k); }
     if (missing.length) s.note = `No entry for “${missing.join("”, “")}” in this paper’s references.`;
@@ -190,7 +201,7 @@ function draw(lines: Text, d: Doc, session: Session | null, pen: number | null):
     if (n.on && !n.done && n.kind !== "edit") mark(n.on.from, n.on.to, "noted");
     if (n.host !== null) flags.set(n.host, [...(flags.get(n.host) ?? []), n]);
     // An edit shows on the words themselves.
-    if (drawnIn(n)) for (const c of wording(text, n)) { mark(c.from, c.to, "edit-was"); all.push(Decoration.widget({ widget: new NewWords(c.insert, n, d), side: 1 }).range(c.to)); }
+    if (drawnIn(n)) for (const c of wording(text, n)) { mark(c.from, c.to, "edit-was"); all.push(Decoration.widget({ widget: new NewWords(c.insert, n, d, c.from === c.to), side: 1 }).range(c.to)); }
     if (n.fold !== null) { replace(n.fold, n.to); covered.push({ from: n.fold, to: n.to }); continue; }
     replace(n.from, n.open, new NoteTag(n));
     mark(n.open, n.close, n.done ? "memo memo-done" : "memo");
@@ -241,6 +252,8 @@ export const model = StateField.define<Model>({
       let next = o ? sessionFor(o, doc, slice, key) : w ? headingSession(w) : null;
       if (next?.kind === "heading" && tr.effects.some((e) => e.is(quietly))) dismissed = next.from;
       if (next?.kind === "heading" && next.from === dismissed) next = null; else dismissed = null;
+      // Outside Edit, choosing something doesn’t open its form.
+      if (modeOf(tr.startState) !== "edit") next = null;
       session = next && before && next.kind === before.kind && next.from === before.from && next.key === before.key ? { ...next, uid: before.uid } : next;
     }
     // Leaving a half-typed piece: read the document again without protecting it.
@@ -311,15 +324,16 @@ const mouse = EditorView.domEventHandlers({
   },
   mousedown(e, view) {
     if ((e.target as Element).closest?.(".act")) { e.preventDefault(); return true; }
-    const hit = e.button === 0 && !e.shiftKey ? objAt(view, e.target) : null;
+    const m = modeOf(view.state), hit = e.button === 0 && !e.shiftKey && m !== "view" ? objAt(view, e.target) : null;
     if (!hit) return false;
+    if (m === "review") { e.preventDefault(); view.focus(); view.dispatch({ selection: { anchor: hit.o.from, head: hit.o.to } }); return true; }
     e.preventDefault();
     openObj(view, hit.o, hit.key);
     return true;
   },
   contextmenu(e, view) {
     // Ordinary text keeps the browser's own menu, for copy and paste. Words that look wrong have theirs in spell.ts.
-    const hit = objAt(view, e.target);
+    const hit = modeOf(view.state) === "edit" ? objAt(view, e.target) : null;
     if (!hit) return false;
     e.preventDefault();
     openObj(view, hit.o, hit.key);
@@ -567,7 +581,7 @@ const noMarks = (t: string) => t.replace(/[\ue000\ue002][^\n]*\n|\n?[\ue001\ue00
 
 export function extensions() {
   return [
-    sealed, model, guard, tidy, inside, below,
+    sealed, modes, model, guard, tidy, inside, below,
     EditorView.clipboardInputFilter.of(noMarks), EditorView.clipboardOutputFilter.of(noMarks), mouse, history(), drawSelection(), EditorView.lineWrapping,
     EditorView.scrollMargins.of(() => ({ top: 78, bottom: 40 })), // clear of the bar at the top
     EditorView.contentAttributes.of({ spellcheck: "false", "aria-label": "Document" }),

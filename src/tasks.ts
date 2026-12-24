@@ -4,16 +4,16 @@ import { StateEffect, StateField } from "@codemirror/state";
 import { Decoration, EditorView, type DecorationSet, type ViewUpdate } from "@codemirror/view";
 import { compare } from "./diff";
 import { closePanel, exact, model, notesIn, quietly } from "./editor";
+import { modeOf } from "./mode";
 import { flagKey, flagsIn, RULES, type Flag, type Rule } from "./flags";
 import { acceptEdit, addNote, changeNote, quieten, rejectEdit, removeNote, tagName, TAGS, wordsAt, type Note } from "./notes";
 import type { Span } from "./parse";
-import { Piece } from "./piece";
 import type { Change } from "./plot";
 import { el, objName, richText } from "./render";
 import { seen } from "./seen";
 
 type Tab = "tasks" | "flags";
-export interface TaskDesk { toggled(open: boolean): void; /** The cursor has been put somewhere. */ touch(): void }
+export interface TaskDesk { /** Opens the card for a new task or suggested edit. */ start(way: "todo" | "edit"): void; /** The name a reviewer signs with. */ name(): string; named(t: string): void; toggled(open: boolean): void; /** The cursor has been put somewhere. */ touch(): void }
 
 const show = StateEffect.define<Span | null>();
 /** The words the chosen item is about. */
@@ -37,8 +37,6 @@ export class Tasks {
   private box = el("section", "find tasks"); private tabs = el("div", "tk-tabs"); private make = el("div", "tk-make"); private chips = el("div", "f-opts");
   private news = el("p", "f-news"); private list = el("div", "f-list tk-list");
   private tab: Tab = "tasks"; private want = "open"; private byKind = false; private at: number | null = null; private later = 0; private replying = false;
-  /** Where a new task will go, and the words it will be about. */ private spot: { at: number; on: Span | null } = { at: 0, on: null };
-  private piece: Piece | null = null; private drafting = false;
   private id = ""; private gone = new Set<string>(); /** Kinds of flag turned off for this paper. */ private off = new Set<Rule>(); private guide = false;
   private flags: Flag[] = [];
 
@@ -47,7 +45,7 @@ export class Tasks {
     this.tabs.setAttribute("role", "tablist"); this.list.setAttribute("role", "tabpanel"); this.list.id = "tk-panel";
     this.box.append(el("div", "f-top", this.tabs, button("act", () => this.close(), "Close")), this.make, this.chips, this.news, this.list); this.dom.append(this.box);
     this.box.onkeydown = (e) => {
-      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); if (this.drafting) { this.compose(); this.make.querySelector("input")?.focus(); } else this.close(); return; }
+      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); this.close(); return; }
       const by = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0, rows = [...this.list.querySelectorAll<HTMLElement>(".tk-main")], i = rows.indexOf(document.activeElement as HTMLElement);
       if (by && i >= 0) { e.preventDefault(); rows[Math.max(0, Math.min(rows.length - 1, i + by))].focus(); }
     };
@@ -64,10 +62,12 @@ export class Tasks {
     if (this.view.state.field(model).session) closePanel(this.view, false);
     if (!this.open) { this.open = true; this.dom.hidden = false; this.x.toggled(true); }
   }
-  show(tab: Tab = "tasks") {
+  /** `still` leaves the cursor where it is. */
+  show(tab: Tab = "tasks", still = false) {
     this.begin();
-    this.tab = tab; this.at = null; this.here(); this.compose(); this.draw();
-    if (tab === "tasks") this.make.querySelector<HTMLElement>("input")?.focus({ preventScroll: true }); else this.tabs.querySelector<HTMLElement>("[aria-selected=true]")?.focus({ preventScroll: true });
+    this.tab = tab; this.at = null; this.compose(); this.draw();
+    if (still) return;
+    if (tab === "tasks") this.make.querySelector<HTMLElement>("button")?.focus({ preventScroll: true }); else this.tabs.querySelector<HTMLElement>("[aria-selected=true]")?.focus({ preventScroll: true });
   }
   /** Opens at one note. */
   showNote(from: number, move = false): boolean {
@@ -79,78 +79,37 @@ export class Tasks {
     const row = this.list.querySelector<HTMLElement>(".tk-row.on"); row?.scrollIntoView({ block: "nearest" }); row?.querySelector<HTMLElement>("textarea, .tk-main")?.focus({ preventScroll: true });
     return true;
   }
-  /** Starts a suggested edit of the words selected, or the sentence the cursor is in. */
-  suggest() { this.show(); this.draft(); }
-  close() {
+  close(focus = true) {
     if (!this.open) return;
-    this.open = false; this.dom.hidden = true; this.drafting = false; this.piece?.destroy(); this.piece = null; this.at = null; this.light(null); this.x.toggled(false); this.view.focus();
+    this.open = false; this.dom.hidden = true; this.at = null; this.light(null); this.x.toggled(false); if (focus) this.view.focus();
   }
   /** Another paper is open now. */
   use(id: string) {
     this.id = id; this.at = null; this.want = "open"; this.gone = new Set(); this.off = new Set();
     try { this.gone = new Set(JSON.parse(localStorage.getItem(`flags:${id}`) ?? "[]")); this.off = new Set(JSON.parse(localStorage.getItem(`flags-off:${id}`) ?? "[]")); } catch { /* start afresh */ }
-    if (this.open) { this.here(); this.compose(); this.draw(); }
+    if (this.open) { this.compose(); this.draw(); }
   }
   private keep() { try { localStorage.setItem(`flags:${this.id}`, JSON.stringify([...this.gone])); localStorage.setItem(`flags-off:${this.id}`, JSON.stringify([...this.off])); } catch { /* private window */ } }
   changed(u: ViewUpdate) {
     if (!this.open) return;
     if (u.docChanged) {
       if (this.at !== null) this.at = u.changes.mapPos(this.at, -1);
-      const on = this.spot.on && { from: u.changes.mapPos(this.spot.on.from, 1), to: u.changes.mapPos(this.spot.on.to, -1) };
-      this.spot = { at: u.changes.mapPos(this.spot.at), on: on && on.to > on.from ? on : null };
       clearTimeout(this.later); this.later = window.setTimeout(() => { if (this.open) this.draw(); }, 200);
     }
-    if (u.selectionSet && u.view.hasFocus && !this.drafting) { this.here(); this.about(); }
   }
   tick(from: number) { const n = this.notes.find((k) => k.from === from); if (n) this.apply(changeNote(this.text, n, { done: !n.done }), n.done ? "Marked as not done." : "Marked as done."); }
 
   // --- adding ---
-  private here() {
-    const { from, to } = this.view.state.selection.main;
-    this.spot = { at: Math.max(from, this.doc.bodyFrom), on: from < to ? wordsAt(this.text, this.doc, from, to) : null };
-  }
-  private words(a: Span) { return el("span", "tk-q", "“", richText(cut(this.text.slice(a.from, a.to), 90), this.doc), "”"); }
-  private about() {
-    const p = this.make.querySelector(".tk-about"), d = this.doc, { at, on } = this.spot;
-    if (!p) return;
-    const o = d.objs.find((x) => x.block && x.kind !== "preamble" && x.from <= at && at <= x.to), r = d.regions.findLast((x) => x.from <= at && x.level);
-    p.replaceChildren(...(on ? ["About the words ", this.words(on)] : o ? [`About ${objName(o)}`] : ["About the paragraph your cursor is in", ...(r ? [", under ", el("em", "", richText(r.title, d))] : [])]));
-  }
-  private compose() {
-    this.drafting = false; this.piece?.destroy(); this.piece = null;
-    const what = el("input"), kind = el("select", "tk-kind"), form = el("form", "tk-new", what, kind);
-    what.type = "text"; what.placeholder = "What needs doing here?"; what.setAttribute("aria-label", "New task"); what.autocomplete = "off"; kind.setAttribute("aria-label", "Kind of task");
-    kind.append(...TAGS.map(([k, name, why]) => { const o = el("option", "", name); o.value = k; o.title = why; return o; }), Object.assign(el("option", "", "Note"), { value: "note!" }));
-    const go = button("act tk-first", () => {}, "Add task"); go.type = "submit"; form.append(go); kind.onchange = () => { const n = kind.value === "note!"; go.textContent = n ? "Add note" : "Add task"; what.placeholder = n ? "What do you want to note?" : "What needs doing here?"; };
-    form.onsubmit = (e) => {
-      e.preventDefault();
-      if (!what.value.trim()) { what.focus(); return; }
-      const note = kind.value === "note!", c = addNote(this.text, this.doc, this.spot.at, { kind: note ? "note" : "todo", tag: note ? "" : kind.value, text: what.value, on: this.spot.on });
-      this.at = null; what.value = ""; if (note ? this.want !== "notes" : this.want !== "open") this.want = note ? "notes" : "open";
-      this.apply([c.change], note ? "Note added." : "Task added."); what.focus();
-    };
-    this.make.replaceChildren(el("p", "tk-under tk-about"), form, el("p", "tk-under", button("act", () => this.draft(), "Suggest an edit"), el("span", "", "New wording, shown beside the old until you accept or reject it")));
-    this.about();
-  }
-  private draft() {
-    if (!this.spot.on) this.spot.on = wordsAt(this.text, this.doc, this.spot.at, this.spot.at);
-    const on = this.spot.on;
-    if (!on) { this.tell("Select the words to change first, in one paragraph."); return; }
-    this.drafting = true; this.light(on);
-    const was = this.text.slice(on.from, on.to).replace(/\s+/g, " "), why = field("Reason (optional)");
-    let now = was;
-    const save = () => {
-      const at = this.spot.on;
-      if (this.piece?.held) { this.tell("Close the bracket or formula in the new wording first."); return; }
-      if (!at || now.trim() === was.trim()) { this.tell(at ? "Change the words first." : "Those words are no longer in the paper."); return; }
-      const c = addNote(this.text, this.doc, at.from, { kind: "edit", text: why.value, on: at, now: now.trim() });
-      this.light(null); this.compose(); this.want = "open"; this.apply([c.change], "Suggested edit added.");
-    };
-    this.piece?.destroy();
-    this.piece = new Piece({ src: () => now, put: (t) => { now = t; }, at: () => 0, doc: () => this.doc, undo: () => {}, redo: () => {}, done: save }, { span: (t) => ({ from: 0, to: t.length }), label: "New wording", words: true, keys: [{ key: "Enter", run: () => { save(); return true; } }], ghost: "Leave empty to suggest deleting it" });
-    why.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); save(); } };
-    this.make.replaceChildren(el("div", "tk-draft", el("span", "p-label", "Change these words to what you would rather they said"), this.piece.dom, why, el("div", "tk-do", button("act tk-first", save, "Save the suggestion"), button("act", () => { this.light(null); this.compose(); }, "Cancel"))));
-    this.piece.focus();
+  /** Another name, or another way of working. */
+  compose() {
+    const kids: Node[] = [el("div", "tk-do", button("act", () => this.x.start("todo"), "Add a task"), button("act", () => this.x.start("edit"), "Suggest an edit"))];
+    if (modeOf(this.view.state) === "review") {
+      const name = el("input", "tk-by"); name.type = "text"; name.value = this.x.name(); name.placeholder = "Your name (optional)"; name.autocomplete = "off"; name.spellcheck = false; name.setAttribute("aria-label", "Your name, shown on what you add");
+      name.oninput = () => this.x.named(name.value);
+      kids.unshift(el("p", "quiet", "Select words in the paper to add a task about them, or type over them to suggest new wording."));
+      kids.push(el("label", "tk-sign", "Sign as", name));
+    }
+    this.make.replaceChildren(...kids);
   }
 
   // --- changing the paper ---
@@ -176,7 +135,7 @@ export class Tasks {
     // Typing in a row is not interrupted: it is drawn again when you leave the box.
     const on = document.activeElement as HTMLElement | null, inside = !!on && this.list.contains(on), key = inside ? on.dataset.k : undefined, y = this.list.scrollTop;
     if (inside && on.matches("textarea, input[type=text], input[type=number]") && this.typing) return;
-    const n = this.left(), all = this.live(), tab = (t: Tab, name: string, k: number) => { const b = button("tk-tab", () => { this.tab = t; this.at = null; this.news.replaceChildren(); if (this.drafting) this.compose(); this.light(null); this.draw(); }, name, ...(k ? [el("span", "tk-n", String(k))] : [])); b.setAttribute("role", "tab"); b.setAttribute("aria-selected", String(this.tab === t)); b.setAttribute("aria-controls", "tk-panel"); b.tabIndex = this.tab === t ? 0 : -1; return b; }, held = this.tabs.contains(on);
+    const n = this.left(), all = this.live(), tab = (t: Tab, name: string, k: number) => { const b = button("tk-tab", () => { this.tab = t; this.at = null; this.news.replaceChildren(); this.light(null); this.draw(); }, name, ...(k ? [el("span", "tk-n", String(k))] : [])); b.setAttribute("role", "tab"); b.setAttribute("aria-selected", String(this.tab === t)); b.setAttribute("aria-controls", "tk-panel"); b.tabIndex = this.tab === t ? 0 : -1; return b; }, held = this.tabs.contains(on);
     this.tabs.replaceChildren(tab("tasks", "Tasks", n), tab("flags", "Editing flags", all.length));
     if (held) this.tabs.querySelector<HTMLElement>("[aria-selected=true]")?.focus({ preventScroll: true });
     this.make.hidden = this.tab !== "tasks"; this.chips.hidden = this.tab !== "tasks";
@@ -199,12 +158,12 @@ export class Tasks {
     if (list.length > 1 && (mixed || this.byKind)) foot.push(button("act", () => { this.byKind = !this.byKind; this.draw(); }, this.byKind ? "Group by section" : "Group by kind"));
     if (this.want === "done" && list.length) foot.push(button("act", () => this.apply(list.map((n) => removeNote(this.text, n)), `${many(list.length, "task")} removed.`), "Remove all of these"));
     this.list.replaceChildren(...[...groups].map(([k, l]) => el("div", "f-group", el("h3", "", el("span", "f-name", ...(this.byKind ? [k] : this.section(Number(k)))), el("span", "f-n", String(l.length))), ...l.map((n) => this.row(n)))),
-      ...(!list.length ? [el("p", "quiet tk-none", notes.length ? "Nothing left to do." : "No tasks yet. Write one in the box above. It puts a small flag beside the paragraph, and never prints.")] : []), ...(foot.length ? [el("p", "tk-foot", ...foot)] : []));
+      ...(!list.length ? [el("p", "quiet tk-none", notes.length ? "Nothing left to do." : "No tasks yet. A task puts a small flag beside its paragraph, and never prints.")] : []), ...(foot.length ? [el("p", "tk-foot", ...foot)] : []));
   }
   private section(r: number): (Node | string)[] { const x = this.doc.regions[r]; return x?.level ? [x.mark ? `${x.mark} ` : "", richText(x.title, this.doc)] : ["Opening"]; }
   private diff(n: Note) {
     const out = el("span", "tk-diff"), was = n.quote ?? "", now = n.now ?? "", ps = !was ? [{ t: now, s: 1 }] : !now ? [{ t: was, s: -1 }] : compare(was, now).flatMap((p) => p.pieces);
-    for (const p of ps) out.append(el(p.s < 0 ? "del" : p.s ? "ins" : "span", "", richText(p.t, this.doc)));
+    for (const [i, p] of ps.entries()) out.append(...(p.s > 0 && ps[i - 1]?.s! < 0 ? [" "] : []), el(p.s < 0 ? "del" : p.s ? "ins" : "span", "", richText(p.t, this.doc)));
     return out;
   }
   private row(n: Note): HTMLElement {
@@ -221,6 +180,10 @@ export class Tasks {
     if (!on || n.command || n.kind === "edit") body.append(main); else if (small.length) body.append(el("p", "tk-small", ...small));
     if (n.kind === "todo" && !n.command) { const c = el("input"); c.type = "checkbox"; c.checked = n.done; c.dataset.k = `c${n.from}`; c.setAttribute("aria-label", `Done: ${n.text || n.label}`); c.onchange = () => this.tick(n.from); row.append(c); }
     if (on) body.append(this.more(n));
+    else if (n.kind === "edit" && n.on) {
+      const yes = button("act", () => { this.light(null); this.apply(acceptEdit(this.text, n), "Edit accepted."); }, "Accept"), no = button("act", () => { this.light(null); this.apply(rejectEdit(this.text, n), "Edit rejected."); }, "Reject");
+      yes.dataset.k = `y${n.from}`; no.dataset.k = `n${n.from}`; body.append(el("div", "tk-do tk-quick", yes, no));
+    }
     row.append(body);
     return row;
   }
@@ -266,7 +229,7 @@ export class Tasks {
       return el("div", "f-group", el("h3", "", el("span", "f-name", RULES[r].name), add), ...l.map((f) => {
         const on = this.at === f.from, main = button("tk-main", () => { this.at = on ? null : f.from; if (on) this.light(null); else this.see(f); this.draw(); }, el("span", "tk-text", cut(f.words, 130)), el("span", "tk-small", el("span", "", f.say))), body = el("div", "tk-body", main);
         main.dataset.k = `f${f.rule}${f.from}`; main.setAttribute("aria-expanded", String(on));
-        if (on) body.append(el("div", "tk-more", el("div", "tk-do", ...(f.fix !== undefined ? [button("act tk-first", () => { this.at = null; this.light(null); this.apply([{ from: f.from, to: f.to, insert: f.fix! }], "Changed."); }, `Change to “${f.fix}”`)] : []), button("act", () => { this.at = null; this.light(null); this.apply([this.task(f)], "Task added."); }, "Add to tasks"), button("act", () => { this.gone.add(flagKey(f)); this.keep(); this.at = null; this.light(null); this.draw(); this.tell("Flag dismissed.", button("act", () => { this.gone.delete(flagKey(f)); this.keep(); this.draw(); this.tell("Flag restored."); }, "Undo")); }, "Dismiss"))));
+        if (on) body.append(el("div", "tk-more", el("div", "tk-do", ...(f.fix !== undefined && modeOf(this.view.state) === "edit" ? [button("act tk-first", () => { this.at = null; this.light(null); this.apply([{ from: f.from, to: f.to, insert: f.fix! }], "Changed."); }, `Change to “${f.fix}”`)] : []), button("act", () => { this.at = null; this.light(null); this.apply([this.task(f)], "Task added."); }, "Add to tasks"), button("act", () => { this.gone.add(flagKey(f)); this.keep(); this.at = null; this.light(null); this.draw(); this.tell("Flag dismissed.", button("act", () => { this.gone.delete(flagKey(f)); this.keep(); this.draw(); this.tell("Flag restored."); }, "Undo")); }, "Dismiss"))));
         return el("div", `tk-row${on ? " on" : ""}`, body);
       }));
     }), el("p", "quiet tk-none", all.length ? "Flags are worked out on this computer. They aren’t written in the paper unless you add them to your tasks." : "Nothing to flag."), guide,

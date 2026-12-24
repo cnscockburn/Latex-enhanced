@@ -283,3 +283,21 @@ export function outOf(list: Note[], at: number): number {
   }
   return at;
 }
+/** The fewest whole words that carry a change of wording, so that edits near each other don't share any. */
+export function narrow(s: string, d: Doc, on: Span, now: string): { on: Span; now: string } {
+  const was = s.slice(on.from, on.to), x: string[] = was.match(WORD) ?? [], y: string[] = now.match(WORD) ?? [], size = (l: string[]) => l.reduce((n, w) => n + w.length, 0);
+  let a = 0, b = 0;
+  while (a < x.length && a < y.length && x[a] === y[a]) a++;
+  while (b < x.length - a && b < y.length - a && x[x.length - 1 - b] === y[y.length - 1 - b]) b++;
+  // Words added between two others are shown beside the one before them, or the one after.
+  const bare = () => !x.slice(a, x.length - b).join("").trim();
+  while (a && bare()) a--;
+  while (b && bare()) b--;
+  // A space that both begin or end with belongs to neither.
+  const blank = (i: number, j: number) => x[i] === y[j] && !x[i]?.trim(), more = () => x.length - a - b > 1 && y.length - a - b > 1;
+  while (more() && blank(x.length - 1 - b, y.length - 1 - b)) b++;
+  while (more() && blank(a, a)) a++;
+  const from = on.from + size(x.slice(0, a)), to = on.to - size(x.slice(x.length - b)), at = wordsAt(s, d, from, to);
+  if (!at || at.from < on.from || at.to > on.to || at.from > from || at.to < to) return { on, now };
+  return { on: at, now: s.slice(at.from, from) + now.slice(from - on.from, now.length - (on.to - to)) + s.slice(to, at.to) };
+}

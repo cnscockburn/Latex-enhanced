@@ -5,8 +5,9 @@ import { Annotation, EditorState } from "@codemirror/state";
 import { EditorView, keymap, type ViewUpdate } from "@codemirror/view";
 import { closePanel, fromPanel, model, type Field, type Session } from "./editor";
 import { shortNames, yearOf } from "./bib";
+import { CiteForm, ItemForm, itemSpan, readCite } from "./citeform";
 import { RefCard } from "./refcard";
-import { el, math, statusOf } from "./render";
+import { el, math, richText, statusOf } from "./render";
 import { need } from "./elements";
 import { GraphForm, MathForm, NoteForm, PictureForm, readPicture, RefForm, shell, type Form } from "./forms";
 import { TableForm } from "./tableform";
@@ -29,6 +30,8 @@ export class Panel {
   private shape = "";
   private views: { i: number; v: EditorView }[] = [];
   private card: RefCard | null = null;
+  private cite: CiteForm | null = null;
+  private item: ItemForm | null = null;
   private picks: (() => void) | null = null;
   /** Which of a citation's works is showing, and whether as code. */
   private pick = 0;
@@ -48,7 +51,8 @@ export class Panel {
   get focused() { return this.dom.contains(document.activeElement); }
   focus(fresh = false) {
     if (this.form) { this.form.focus(fresh); return; }
-    if (this.card) { this.card.focus(); return; }
+    const words = this.cite ?? this.card ?? this.item;
+    if (words) { words.focus(); return; }
     const v = this.views[0]?.v;
     if (!v) { this.dom.querySelector<HTMLElement>("button")?.focus({ preventScroll: true }); return; }
     v.contentDOM.focus({ preventScroll: true });
@@ -69,7 +73,7 @@ export class Panel {
     this.report(s);
     this.placeNow();
   }
-  private destroy() { this.views.forEach((x) => x.v.destroy()); this.views = []; this.form?.destroy(); this.form = null; this.card = null; this.picks = null; }
+  private destroy() { this.views.forEach((x) => x.v.destroy()); this.views = []; this.form?.destroy(); this.form = null; this.card = this.cite = null; this.item?.destroy(); this.item = null; this.picks = null; }
   /** Crossref has answered something. */
   judged() { this.card?.judge(); this.picks?.(); }
 
@@ -79,14 +83,35 @@ export class Panel {
     return b?.entry && t ? { e: b.entry, bib: this.main.state.sliceDoc(t.open, t.close), base: t.open, label: b.label } : null;
   }
   private keys(s: Session) { return /\{([^}]*)\}\s*$/.exec(this.main.state.sliceDoc(s.from, s.to))?.[1].split(",").map((k) => k.trim()).filter(Boolean) ?? []; }
+  /** A reference written in the paper itself that a field covers. */
+  private typed(f: Field | undefined) { const b = f && [...this.main.state.field(model).doc.bib.values()].find((x) => !x.entry && x.from === f.from); return b && itemSpan(this.main.state.sliceDoc(b.from, b.to)) ? b : null; }
+  /** A form's way to one field of what is open: it reads it, and puts it back changed. */
+  private hostOf(i: number): Host {
+    const f = () => this.main.state.field(model).session!.fields[i], src = () => { const x = f(); return x ? this.main.state.sliceDoc(x.from, x.to) : ""; };
+    return {
+      src, at: () => f().from, doc: () => this.main.state.field(model).doc, undo: () => undo(this.main), redo: () => redo(this.main), done: () => closePanel(this.main),
+      put: (next, event = "input") => {
+        const was = src(), at = f().from; let a = 0, b = 0;
+        while (a < was.length && a < next.length && was[a] === next[a]) a++;
+        while (b < was.length - a && b < next.length - a && was.at(-1 - b) === next.at(-1 - b)) b++;
+        if (was !== next) this.apply([{ from: at + a, to: at + was.length - b, insert: next.slice(a, next.length - b) }], event);
+      },
+    };
+  }
   private references(s: Session) {
-    const works = s.fields.map((f, i) => ({ i, f })).filter(({ f }) => this.entry(f)), at = works[Math.min(this.pick, works.length - 1)].i;
+    const works = s.fields.map((f, i) => ({ i, f })).filter(({ f }) => this.entry(f) || this.typed(f)), at = works[Math.min(this.pick, works.length - 1)].i, cited = s.kind === "cite";
+    // What was clicked comes first: the citation as it stands in the text.
+    if (cited) {
+      if (!this.code && readCite(this.main.state.sliceDoc(s.from, s.to))) { this.cite = new CiteForm(this.hostOf(0)); this.dom.append(this.cite.dom); }
+      else { this.dom.append(el("div", "p-label", "In the text")); this.source(s, 0); }
+      this.dom.append(el("div", "p-label p-part", works.length > 1 ? "References" : "Reference"));
+    }
     if (works.length > 1) {
       const list = el("div", "works");
       list.append(...works.map(({ i }, k) => {
-        const x = this.entry(s.fields[i])!, b = el("button", "", el("span", "n", this.main.state.field(model).doc.numeric ? `[${x.label}]` : ""), el("span", "", `${shortNames(x.e).replace(/[{}]/g, "")}, ${yearOf(x.e)}`), el("span", "s"));
+        const x = this.entry(s.fields[i]), d = this.main.state.field(model).doc, t = this.typed(s.fields[i]), b = el("button", "", el("span", "n", d.numeric ? `[${x?.label ?? t!.label}]` : ""), el("span", "", x ? `${shortNames(x.e).replace(/[{}]/g, "")}, ${yearOf(x.e)}` : d.numeric ? richText(this.main.state.sliceDoc(t!.bodyFrom, t!.to).trim().slice(0, 60), d) : t!.label.replace(/\s*\(/, ", ").replace(/\).*$/, "")), el("span", "s"));
         b.type = "button"; b.setAttribute("aria-pressed", String(i === at));
-        b.onclick = () => { this.pick = k; this.build(this.main.state.field(model).session!); this.focus(); };
+        b.onclick = () => { this.pick = k; this.build(this.main.state.field(model).session!); (this.card ?? this.item)?.focus(); };
         return b;
       }));
       this.picks = () => [...list.children].forEach((b, k) => { const x = this.entry(this.main.state.field(model).session?.fields[works[k].i]); if (x) { const t = statusOf(x.e); const n = b.querySelector<HTMLElement>(".s")!; n.textContent = t.text; n.className = `s ${t.cls}`; } });
@@ -94,13 +119,13 @@ export class Panel {
       this.dom.append(list);
     }
     if (this.code) this.source(s, at);
-    else {
+    else if (this.entry(s.fields[at])) {
       this.card = new RefCard({
         now: () => this.entry(this.main.state.field(model).session?.fields[at]),
         change: (c, event) => this.apply([c], event), undo: () => undo(this.main), redo: () => redo(this.main),
       });
       this.dom.append(this.card.dom);
-    }
+    } else { this.item = new ItemForm(this.hostOf(at)); this.dom.append(this.item.dom); }
     const flip = el("button", "act", this.code ? "Show as a form" : "Show as code");
     flip.type = "button"; flip.onclick = () => { this.code = !this.code; this.build(this.main.state.field(model).session!); this.focus(); };
     const more = el("button", "act", "Add or remove references");
@@ -108,8 +133,7 @@ export class Panel {
       const n = this.main.state.field(model).session, src = n && this.main.state.sliceDoc(n.from, n.to), k = (src?.lastIndexOf("{") ?? -1) + 1;
       if (n && src && k && keys.length) { this.apply([...bib, { from: n.from + k, to: n.from + src.lastIndexOf("}"), insert: keys.join(",") }], "input"); this.pick = keys.length - 1; this.focus(); }
     });
-    this.dom.append(el("p", "p-foot", ...(s.kind === "cite" ? [more] : []), flip));
-    if (s.kind === "cite") { this.dom.append(el("div", "p-label", "In the text")); this.source(s, 0); }
+    this.dom.append(el("p", "p-foot", ...(cited ? [more] : []), flip));
   }
 
   private build(s: Session) {
@@ -122,7 +146,7 @@ export class Panel {
     this.dom.setAttribute("aria-label", s.title);
     this.form = this.code ? null : this.make(s);
     if (this.form) this.dom.append(this.form.dom);
-    else if ((s.kind === "cite" || s.kind === "refs") && s.fields.some((f) => this.entry(f))) this.references(s);
+    else if ((s.kind === "cite" || s.kind === "refs") && s.fields.some((f) => this.entry(f) || this.typed(f))) this.references(s);
     else s.fields.forEach((f, i) => { if (f.label && s.fields.length > 1) this.dom.append(el("div", "p-label", f.label)); this.source(s, i); });
     if (this.fits(s)) {
       this.flip = el("button", "act", this.form ? "Show as code" : "Show as a form");
@@ -205,6 +229,8 @@ export class Panel {
   }
   private sync(s: Session) {
     this.card?.sync(); this.picks?.();
+    // Someone has written something the form can’t show, so the code is shown instead.
+    if ((this.cite && !this.cite.sync()) || (this.item && !this.item.sync())) { this.code = true; const on = this.focused; this.build(s); if (on) this.focus(); return; }
     this.views.forEach(({ i, v }) => {
       const f = s.fields[i];
       if (!f) return;

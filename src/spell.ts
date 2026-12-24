@@ -2,6 +2,7 @@
  * Spelling: quiet underlines under the words you see, never under commands, citations or maths.
  * Right-click a word, or press F7 to go to the next one.
  */
+import { modeOf } from "./mode";
 import { StateEffect, StateField, type Extension } from "@codemirror/state";
 import { Decoration, EditorView, ViewPlugin, type DecorationSet, type ViewUpdate } from "@codemirror/view";
 import { exact, model, quietly } from "./editor";
@@ -183,6 +184,7 @@ function drawnWord(e: MouseEvent): { word: string; range: Range } | null {
 }
 /** Opens the menu for the word under the pointer. False if there is nothing wrong with it. */
 export function openAt(view: EditorView, e: MouseEvent): boolean {
+  if (modeOf(view.state) !== "edit") return false;
   const list = view.state.field(field, false)?.list ?? [], drawn = (e.target as Element).closest?.("[contenteditable=false]");
   if (drawn && view.dom.contains(drawn)) {
     const w = drawnWord(e), d = view.state.field(model, false)?.doc;

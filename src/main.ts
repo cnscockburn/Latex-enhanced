@@ -25,6 +25,8 @@ import { browserShelf, differs, Keeper, offer, readCopy } from "./spare";
 import { dropWord, howMany, nextSlip, openAt, ownWords, speak, speaking, spelling, useWords, type Speech } from "./spell";
 import { Pages } from "./pages";
 import { Exporter, type ExportDesk, type Parcel } from "./exporter";
+import { change, drafting, Review } from "./review";
+import { modeOf, type Mode } from "./mode";
 import { SelBar } from "./selbar";
 import { engineOf } from "./texlog";
 import { Versions, type Desk } from "./versions";
@@ -56,7 +58,7 @@ const page = document.querySelector<HTMLElement>("#page")!, margin = document.qu
 const nav = document.querySelector<HTMLElement>("#outline")!, saveEl = document.querySelector<HTMLButtonElement>("#save")!, hereEl = document.querySelector<HTMLElement>("#here")!, notice = document.querySelector<HTMLElement>("#notice")!, nameEl = document.querySelector<HTMLElement>("#name")!, note = document.querySelector<HTMLElement>("#status")!;
 
 // --- settings ---
-const defaults = { theme: "auto", size: 19, fade: true, contrast: false, para: false, steady: true, count: true, abstract: true, refs: false, spell: "auto" as Speech, correct: true };
+const defaults = { theme: "auto", size: 19, fade: true, contrast: false, para: false, steady: true, count: true, abstract: true, refs: false, spell: "auto" as Speech, correct: true, name: "" };
 let settings = defaults;
 try { settings = { ...defaults, ...JSON.parse(localStorage.getItem("settings") ?? "{}") }; } catch { /* use defaults */ }
 const dark = matchMedia("(prefers-color-scheme: dark)");
@@ -162,7 +164,7 @@ async function load(root: string, bytes: Uint8Array, place: Place | null, handle
   setFolder(place, root);
   const state = EditorState.create({ doc: p.doc, extensions: all });
   await prepare(p.doc, state.field(model).doc.graphics);
-  view.setState(state); useWords(place ? idOf(place, root) : root); talk(); finder.again(); tasks.use(place ? idOf(place, root) : root);
+  review.close(false); view.setState(state); showMode(); useWords(place ? idOf(place, root) : root); talk(); finder.again(); tasks.use(place ? idOf(place, root) : root);
   nameEl.textContent = document.title = root.split("/").pop()!;
   showDirty(false); say(""); versions.leave();
   notice.hidden = !p.missing.length && !!place || !p.missing.length && !/\\includegraphics/.test(p.doc);
@@ -322,9 +324,10 @@ function tally() {
   countEl.setAttribute("aria-label", `Word count. ${at ? `This section ${num(at.n)}, ` : ""}whole paper ${num(t.total)}`); countEl.title = "Word count. Click to choose what’s included.";
 }
 const count = () => { if (!counting) counting = window.setTimeout(tally, 350); };
-const all = [EditorView.domEventHandlers({ contextmenu: (e, v) => openAt(v, e) }), spelling, adding, typing(() => adder.mention()), correcting(() => settings.correct), paragraph, found, lit, extensions(), EditorView.updateListener.of((u) => {
+const all = [Review.keys(() => review), drafting, EditorView.domEventHandlers({ contextmenu: (e, v) => openAt(v, e) }), spelling, adding, typing(() => adder.mention()), correcting(() => settings.correct), paragraph, found, lit, extensions(), EditorView.updateListener.of((u) => {
   if (u.docChanged || u.selectionSet) tasks.changed(u);
-  selbar.changed(u); if (u.docChanged) lefts();
+  selbar.changed(u); review.changed(u); if (u.docChanged) lefts();
+  if (modeOf(u.startState) !== modeOf(u.state)) showMode();
   if (u.docChanged) { markDirty(); finder.changed(u.changes); }
   if (u.docChanged) { pinned = null; if (u.view.hasFocus) page.classList.add("writing"); count(); if (settings.steady && u.view.hasFocus && u.transactions.some((t) => t.isUserEvent("input"))) steady(); }
   if (u.selectionSet || u.docChanged) { touched ||= u.view.hasFocus || panel.focused; pages.follow(); }
@@ -332,7 +335,7 @@ const all = [EditorView.domEventHandlers({ contextmenu: (e, v) => openAt(v, e) }
   else if (u.geometryChanged) panel.place();
 })];
 const view = new EditorView({ state: EditorState.create({ doc: "", extensions: all }), parent: document.querySelector("#editor")! });
-const adder = new Adder(view, { pictures: () => gallery(paper.root), get keep() { return paper.place?.add ? (f: File, as?: string) => keepPicture(f, paper.root, as) : null; }, findFolder: () => void attempt(findFolder), say, task: () => tasks.show(), suggest: () => tasks.suggest(), async newBib() {
+const adder = new Adder(view, { pictures: () => gallery(paper.root), get keep() { return paper.place?.add ? (f: File, as?: string) => keepPicture(f, paper.root, as) : null; }, findFolder: () => void attempt(findFolder), say, task: () => review.start("todo"), suggest: () => review.start("edit"), async newBib() {
     if (!paper.place?.add) return null;
     const base = paper.root.includes("/") ? paper.root.slice(0, paper.root.lastIndexOf("/") + 1) : "";
     for (const n of ["refs", "references", ...Array.from({ length: 50 }, (_, i) => `refs-${i + 2}`)]) if (!(await paper.place.read(`${base}${n}.bib`))) return `${base}${n}.bib`;
@@ -347,12 +350,15 @@ const panel = new Panel(view, {
 margin.append(panel.dom);
 const finder = new Find(view, { toggled: (open) => { if (open) tasks.close(); page.classList.toggle("finding", open); if (open && pages.full) pages.size(false); }, touch: () => { touched = true; pinned = null; } });
 const tasks = new Tasks(view, {
+  start: (way) => { if (!caretShown()) view.dispatch({ effects: EditorView.scrollIntoView(view.state.selection.main.head, { y: "center" }) }); review.start(way); }, name: () => settings.name, named: (name) => set({ name }),
   toggled: (open) => { if (open) finder.close(); page.classList.toggle("finding", open); tasksEl.setAttribute("aria-pressed", String(open)); if (open && pages.full) pages.size(false); }, touch: () => { touched = true; pinned = null; },
 });
-const selbar = new SelBar(view, [
+const review = new Review(view, { say, by: () => (modeOf(view.state) === "review" ? settings.name.trim() : ""), show: (from) => tasks.showNote(from), opened: () => { selbar.hide(); if (slim.matches) tasks.close(false); } });
+const task = { name: "Add a task", title: "Write a task about this (Ctrl+Alt+M)", run: () => review.start("todo") }, wording = { name: "Suggest an edit", title: "Write new wording, to accept or reject later (Ctrl+Alt+E)", run: () => review.start("edit") };
+const selbar = new SelBar(view, (words) => (modeOf(view.state) === "view" ? [] : modeOf(view.state) === "review" ? [...(words ? [wording] : []), task, { name: "Add a note", title: "Write a note about this", run: () => review.start("note") }, ...(words ? [{ name: "Suggest deleting", title: "Suggest taking these words out (Delete)", run: () => review.strike() }] : [])] : !words ? [] : [
   { name: "Bold", title: "Bold (Ctrl+B)", run: () => { style("textbf")(view); } }, { name: "Italic", title: "Emphasis (Ctrl+I)", run: () => { style("emph")(view); } },
-  { name: "Add a task", title: "Write a task about these words (Ctrl+Alt+M)", run: () => tasks.show() }, { name: "Suggest an edit", title: "Write new wording for these words, to accept or reject later (Ctrl+Alt+E)", run: () => tasks.suggest() },
-]);
+  task, wording,
+]));
 noteDesk.tick = (from) => tasks.tick(from); noteDesk.show = (from) => tasks.showNote(from);
 margin.prepend(finder.dom, tasks.dom);
 
@@ -419,7 +425,7 @@ function showExport() {
       const text = view.state.doc.toString(), { doc } = view.state.field(model), base = baseOf(), all = await paper.place?.pictures?.().catch(() => null);
       return { text, doc, notes: notesIn(view.state), flags: tasks.live(), issues: survey(text, doc, paper.root, paper.missing).issues, words: counts().total, slips: speaking() ? howMany(view) : null, press: inApp || !!paper.place?.press, problems: pages.verdict, pictures: all?.filter((p) => p.startsWith(base)).map((p) => p.slice(base.length)) ?? null, missing: lost([...new Set(mentions(text).map((m) => m.name))]) };
     },
-    make: () => pages.ready(), pdf: savePdf, parcel, preview: () => { if (!pages.open) pages.show(false); }, open: (path, show) => void openSaved(path, show).catch((e) => say((e as Error).message, true)),
+    make: () => pages.ready(), pdf: savePdf, parcel, face: (w) => pages.face(w), preview: () => { if (!pages.open) pages.show(false); }, open: (path, show) => void openSaved(path, show).catch((e) => say((e as Error).message, true)),
     go(p) {
       if (p.at !== undefined) { if (!tasks.showNote(p.at, true)) goNear(p.at); }
       else if (p.go === "flags") tasks.show("flags"); else if (p.go === "pdf") { if (!pages.open) pages.show(false); pages.list_(); } else if (p.go === "spelling") proof(); else if (p.go === "pictures") void library.show(shelf); else if (p.go === "refs") toRefs(); else if (p.go === "words") counter.show(settings.count ? countEl : null);
@@ -488,10 +494,10 @@ function refresh(redo = false) {
   const { doc, session } = view.state.field(model);
   panel.update();
   page.classList.toggle("reading", !!session);
-  const active = settings.fade && touched && (view.hasFocus || panel.focused || adder.open), r = Math.min(here(), doc.regions.length - 1), path = doc.regions[r].path;
+  const active = settings.fade && modeOf(view.state) === "edit" && touched && (view.hasFocus || panel.focused || adder.open), r = Math.min(here(), doc.regions.length - 1), path = doc.regions[r].path;
   page.classList.toggle("focusing", active);
   page.classList.toggle("para", active && settings.para && pinned === null && caretShown());
-  const rule = active ? `#page.focusing .cm-content [data-r]:not([data-r="${r}"]){color:var(--fade);--num:var(--fade)}${path.map((p) => `#page.focusing .cm-content .h[data-r="${p}"]`).join()}{color:var(--ink);--num:var(--accent)}` : "";
+  const rule = active ? `#page.focusing .cm-content [data-r]:not([data-r="${r}"]){color:var(--fade);--num:var(--fade)}${path.map((p) => `#page.focusing .cm-content .h[data-r="${p}"]`).join()}{color:var(--ink);--num:var(--accent)}${r ? "#page.focusing .env.blk{color:var(--fade)}" : ""}` : "";
   if (focusRule.textContent !== rule) focusRule.textContent = rule;
   if (redo || !outlineKey) {
     const key = doc.regions.map((x) => x.mark + x.title + x.level).join("|") + doc.macros;
@@ -555,15 +561,17 @@ function commands(): Item[] {
   const { doc } = view.state.field(model);
   const look = (name: string, s: Partial<typeof defaults>): Item => ({ group: "Settings", name, deep: true, run: () => set(s) });
   const next = (name: string, hint: string | undefined, run: () => void): Item => ({ group: "Paper", name: name.replace("?:", "?"), hint, run, title: () => { const [a, b] = name.split(": "); return el("span", "", a, ...(b ? [" ", el("span", "p-more", b)] : [])); } });
-  return [
+  const m = modeOf(view.state), way = (to: Mode, name: string): Item[] => (m === to ? [] : [{ ...next(name, "Ctrl Shift E", () => change(view, to)), deep: to !== "review" && m === "edit" }]);
+  const list: Item[] = [
     ...(dirty || !paper.place ? [next("Save", "Ctrl S", () => void saveFile())] : []),
     next(pages.open ? (dirty ? "Update the PDF preview" : "Close the PDF preview") : "Open the PDF preview", "Ctrl Enter", showPages),
     next("Export: checks, the PDF, and files for a journal", undefined, showExport),
+    ...way("edit", "Edit: write in the paper"), ...way("review", "Review: suggest edits and add tasks without changing the paper"), ...way("view", "View: read the paper with nothing in the way"),
     next("Find and replace", "Ctrl F", () => finder.show()),
     { ...next("Check the spelling", "F7", proof), deep: !howMany(view) },
     ...(ownWords().length ? [{ ...next("Dictionary: words added to this paper", undefined, showWords), deep: true }] : []),
-    next("Tasks: to do, suggested edits and notes", "Ctrl Shift L", () => tasks.show()),
-    { ...next("Add a task: about the selected words", "Ctrl Alt M", () => tasks.show()), deep: true }, { ...next("Suggest an edit: to the selected words", "Ctrl Alt E", () => tasks.suggest()), deep: true },
+    next("Tasks: to do, suggested edits and notes", "Ctrl Shift L", showTasks),
+    { ...next("Add a task: about the selected words", "Ctrl Alt M", () => review.start("todo")), deep: true }, { ...next("Suggest an edit: to the selected words", "Ctrl Alt E", () => review.start("edit")), deep: true },
     { ...next("Editing flags: repeated words, unfinished sentences, missing references", undefined, () => tasks.show("flags")), deep: true },
     next("Pictures", undefined, () => void library.show(shelf)),
     next("Structure: see and arrange sections and files", undefined, showMap),
@@ -587,6 +595,8 @@ function commands(): Item[] {
     look("Larger text", { size: Math.min(28, settings.size + 1) }), look("Smaller text", { size: Math.max(15, settings.size - 1) }),
     ...adder.things().map((t): Item => ({ group: "Add", deep: true, name: `Add insert ${t.name} ${t.also}`, title: () => document.createTextNode(t.name), run: () => t.run("") })),
   ];
+  // What only writing can do isn't offered while reviewing or reading.
+  return m === "edit" ? list : list.filter((x) => !["Add", "Style"].includes(x.group ?? "") && !x.name.startsWith("Add references"));
 }
 const fileCommands = (): Item[] => [
   { group: "Paper", name: paper.place ? "Save a copy of the main file…" : "Save as…", hint: "Ctrl Shift S", run: () => void saveFile(true) },
@@ -617,9 +627,9 @@ async function shelf(): Promise<Shelf> {
     text, doc, name: place?.name ?? paper.root, pictures: pictures?.filter((p) => !old.has(stemOf(p.name))) ?? null, missing: lost([...new Set(mentions(text).map((m) => m.name))]),
     folder: () => void attempt(findFolder), canKeep: !!place?.add, canRename: !!place?.add && !!place.remove,
     goAt: (at) => { touched = true; view.focus(); const o = view.state.field(model).doc.objs.find((x) => x.from === at); view.dispatch({ selection: { anchor: at, head: o?.to ?? at }, effects: EditorView.scrollIntoView(at, { y: "center" }) }); },
-    put: (name) => { view.focus(); adder.figure([name]); }, add: (files) => adder.keep(files),
+    put: (name) => { writing(); view.focus(); adder.figure([name]); }, add: (files) => { writing(); adder.keep(files); },
     rename: renamePicture,
-    swap: (name, from) => adder.pickPicture(() => from.getBoundingClientRect(), name, (to) => { const now = view.state.doc.toString(); view.dispatch({ changes: swapped(now, name, to, view.state.field(model).doc.graphics), userEvent: "input" }); void library.again(`Replaced with ${to}`); }),
+    swap: (name, from) => adder.pickPicture(() => from.getBoundingClientRect(), name, (to) => { const now = view.state.doc.toString(); view.dispatch({ changes: swapped(now, name, to, view.state.field(model).doc.graphics), userEvent: "arrange" }); void library.again(`Replaced with ${to}`); }),
     undo: async () => { undo(view); await watchPictures(); },
   };
 }
@@ -644,7 +654,7 @@ async function renamePicture(name: string, want: string): Promise<string | null>
   for (const m of mentions(now)) forget(m.name);
   // Learn the new files' shapes first, so the page doesn't jump.
   await prepare(changes.map((c) => `\\includegraphics{${mentions(now).find((m) => m.from <= c.from && c.to <= m.to)!.name.replace(/[^/]+$/, (x) => to + x.slice(stemOf(x).length))}}`).join(), graphics);
-  if (changes.length) view.dispatch({ changes, userEvent: "input" });
+  if (changes.length) view.dispatch({ changes, userEvent: "arrange" });
   else if (!dirty) await settleNames();
   void library.again(changes.length ? `Renamed, and updated in ${changes.length === 1 ? "one place" : `${changes.length} places`}. Save to finish.` : "Renamed");
   return null;
@@ -821,7 +831,7 @@ function paperMenu() {
     groups: [
       dirty || !paper.place ? [row("Save", () => void saveFile(), "", "Ctrl S")] : [],
       [row("PDF preview", () => { if (!pages.open) showPages(); }, trouble ? some(trouble, "problem") : some(pages.count, "page"), "Ctrl Enter"), row("Export", showExport, "PDF, or files for a journal")],
-      [row("Tasks", () => tasks.show(), tasks.left() ? `${tasks.left()} to do` : "", "Ctrl Shift L"), row("Structure", showMap, files > 1 ? some(files, "file") : some(heads, "section")), row("Find and replace", () => finder.show(), "", "Ctrl F"), ...(speaking() ? [row("Spelling", proof, some(howMany(view), "word to check", "words to check") || "Nothing to check", "F7")] : []), row("Pictures", () => void library.show(shelf), some(new Set(mentions(text).map((m) => m.name)).size, "picture")), ...(git ? [row("Changes", showChanges, changes, "Ctrl Shift G")] : [])],
+      [row("Tasks", showTasks, tasks.left() ? `${tasks.left()} to do` : "", "Ctrl Shift L"), row("Structure", showMap, files > 1 ? some(files, "file") : some(heads, "section")), row("Find and replace", () => finder.show(), "", "Ctrl F"), ...(speaking() ? [row("Spelling", proof, some(howMany(view), "word to check", "words to check") || "Nothing to check", "F7")] : []), row("Pictures", () => void library.show(shelf), some(new Set(mentions(text).map((m) => m.name)).size, "picture")), ...(git ? [row("Changes", showChanges, changes, "Ctrl Shift G")] : [])],
     ],
     foot: [{ name: "New", hint: "Start a new paper", run: () => starter.show() }, { name: "Open", hint: "Open another paper", run: () => void opening() }, { name: "Settings", run: () => looks.show(document.querySelector<HTMLElement>("#paper")) }],
   }, others().then((list) => list.map((i): Row => { const [folder, root] = i.name.split(" / "); return { name: folder, now: root, run: i.run }; })));
@@ -833,13 +843,39 @@ function goTo(path: string, open: number) {
   touched = true; view.dispatch({ selection: { anchor: open }, effects: EditorView.scrollIntoView(open, { y: "start", yMargin: 20 }) });
 }
 function toRefs() { const o = view.state.field(model).doc.objs.find((x) => x.kind === "refs"); if (o) view.dispatch({ effects: EditorView.scrollIntoView(o.from, { y: "start", yMargin: 20 }) }); }
-const proof = () => { if (!speaking()) say(settings.spell === "off" ? "Spelling is off. Turn it on in Settings" : "There’s no dictionary for this paper’s language"); else if (!nextSlip(view)) say("No misspellings found"); };
+const proof = () => { writing(); if (!speaking()) say(settings.spell === "off" ? "Spelling is off. Turn it on in Settings" : "There’s no dictionary for this paper’s language"); else if (!nextSlip(view)) say("No misspellings found"); };
 const showWords = () => palette.show("This paper’s dictionary", ownWords().map((w): Item => ({ name: w, hint: "Remove", run: () => { dropWord(w); if (ownWords().length) showWords(); } })));
 const showCommands = () => palette.show("Search commands and sections", commands());
 document.querySelector<HTMLElement>("#commands")!.onclick = showCommands;
+// --- writing, reviewing or only reading ---
+const modeEl = document.querySelector<HTMLElement>("#mode")!, MODES: Mode[] = ["edit", "review", "view"];
+/** For what can only be done while writing. */
+const writing = () => { if (modeOf(view.state) !== "edit") { change(view, "edit"); say("Switched to Edit"); } };
+let shownMode: Mode = "edit";
+function showMode() {
+  const m = modeOf(view.state), was = shownMode;
+  page.dataset.mode = shownMode = m;
+  for (const b of modeEl.children as Iterable<HTMLElement>) { const on = b.dataset.m === m; b.setAttribute("aria-checked", String(on)); b.tabIndex = on ? 0 : -1; }
+  if (m === was) return;
+  // This runs inside an update of the page, so what follows from it waits until that is done.
+  queueMicrotask(() => {
+    if (view.state.field(model).session) closePanel(view, false);
+    review.close(false); selbar.hide(); if (was === "review" && document.querySelector("#status")!.textContent!.endsWith("in this review")) say("");
+    if (finder.open) finder.close();
+    if (m === "review") { review.begin(); if (!slim.matches && !pages.open) tasks.show("tasks", true); else if (tasks.open) tasks.compose(); } else if (tasks.open) { if (was === "review" || m === "view") tasks.close(false); else tasks.compose(); }
+    if (!modeEl.contains(document.activeElement) && m !== "view") view.focus();
+    refresh(); view.requestMeasure();
+  });
+}
+for (const b of modeEl.children as Iterable<HTMLElement>) // In a small window only the one in use is shown, and pressing it goes on to the next.
+  b.onclick = () => { if (b.dataset.m === modeOf(view.state)) { if (matchMedia("(max-width: 560px)").matches) nextMode(); } else change(view, b.dataset.m as Mode); };
+modeEl.onkeydown = (e) => { const by = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: 2, ArrowUp: 2 }[e.key]; if (!by) return; e.preventDefault(); const m = MODES[(MODES.indexOf(modeOf(view.state)) + by) % 3]; change(view, m); modeEl.querySelector<HTMLElement>(`[data-m=${m}]`)!.focus(); };
+const nextMode = () => change(view, MODES[(MODES.indexOf(modeOf(view.state)) + 1) % 3]);
 // --- the tools in the top line ---
-const tool = (id: string, run: () => void) => { const b = document.querySelector<HTMLElement>(id)!; b.onclick = run; return b; }, tasksEl = tool("#t-tasks", () => { if (tasks.open) tasks.close(); else tasks.show(); }), changesEl = tool("#t-changes", showChanges);
+const tool = (id: string, run: () => void) => { const b = document.querySelector<HTMLElement>(id)!; b.onclick = run; return b; }, tasksEl = tool("#t-tasks", () => { if (tasks.open) tasks.close(); else showTasks(); }), changesEl = tool("#t-changes", showChanges);
 tool("#t-map", showMap); tool("#t-export", showExport);
+/** Reading leaves the notes out, so asking for them goes on to Review. */
+function showTasks() { if (modeOf(view.state) === "view") change(view, "review"); queueMicrotask(() => tasks.show()); }
 /** The numbers beside Tasks and Changes. */
 let lefting = 0;
 function lefts() {
@@ -857,13 +893,14 @@ addEventListener("keydown", (e) => {
   if (e.key === "F3" && !document.querySelector("dialog[open]")) { e.preventDefault(); finder.step(e.shiftKey ? -1 : 1); return; }
   const k = e.key.toLowerCase();
   // Some keyboards type letters with AltGr, which counts as Ctrl and Alt.
-  if (e.ctrlKey && e.altKey && !e.getModifierState("AltGraph") && (k === "m" || k === "e") && !document.querySelector("dialog[open]")) { e.preventDefault(); if (k === "m") tasks.show(); else tasks.suggest(); return; }
+  if (e.ctrlKey && e.altKey && !e.getModifierState("AltGraph") && (k === "m" || k === "e") && !document.querySelector("dialog[open]")) { e.preventDefault(); if (modeOf(view.state) === "view") change(view, "review"); review.start(k === "m" ? "todo" : "edit"); return; }
   if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
-  if (k === "l" && e.shiftKey) { e.preventDefault(); if (!document.querySelector("dialog[open]")) { if (tasks.open) tasks.close(); else tasks.show(); } return; }
+  if (k === "l" && e.shiftKey) { e.preventDefault(); if (!document.querySelector("dialog[open]")) { if (tasks.open) tasks.close(); else showTasks(); } return; }
   if (k === "enter" || k === "p") {
     if (k === "enter" && (e.target as Element).closest?.(".panel, .pop, dialog") || document.querySelector("dialog[open]")) { if (k === "p") e.preventDefault(); return; }
     e.preventDefault(); e.stopPropagation(); showPages(); return;
   }
+  if (k === "e" && e.shiftKey) { e.preventDefault(); if (!document.querySelector("dialog[open]")) nextMode(); return; }
   if (k === "h" && e.shiftKey) { e.preventDefault(); if (!document.querySelector("dialog[open]")) showPast(); return; }
   if (k === "f" || k === "h") { e.preventDefault(); if (!e.shiftKey && !document.querySelector("dialog[open]")) finder.show(k === "h"); return; }
   if (k === "k") { if (!document.querySelector("dialog[open]")) showCommands(); } else if (k === "s") void saveFile(e.shiftKey); else if (k === "o") void attempt(e.shiftKey ? openFolder : openFile); else if (k === "n" && inApp && !e.shiftKey) starter.show(); else if (k === "g" && e.shiftKey && paper.place?.git) showChanges(); else return;
@@ -884,4 +921,4 @@ async function start() {
   await load("pendulum.tex", new TextEncoder().encode(sample.replaceAll("\r\n", "\n")), null);
 }
 void start();
-if (import.meta.env.DEV) Object.assign(window, { view, model, adder, finder, tasks, pages, openPlace: async (place: Place, root: string) => load(root, (await place.read(root))!, place) });
+if (import.meta.env.DEV) Object.assign(window, { view, model, adder, finder, tasks, review, pages, openPlace: async (place: Place, root: string) => load(root, (await place.read(root))!, place) });

@@ -9,6 +9,7 @@ export interface Hit {
   /** The letters found, as pieces of source with nothing else in between. */
   parts: { from: number; to: number }[];
   found: string; before: string; after: string;
+  /** The source a little before and after it, whole words and formulas at a time. */ near?: { from: number; to: number };
   where: Where | "code" | "setup"; region: number;
   /** Part of a single command, such as the “i” of \ie, which can't be changed on its own. */
   fixed: boolean;
@@ -43,7 +44,10 @@ export function search(s: string, d: Doc, all: Stretch[], q: Ask): Hit[] {
       const parts: Hit["parts"] = [];
       for (let n = i; n < j; n++) { const l = parts.at(-1); if (l && x.at[n] === l.to) l.to = x.to[n]; else if (!l || x.at[n] !== x.at[n - 1]) parts.push({ from: x.at[n], to: x.to[n] }); }
       const clean = (w: string) => w.replaceAll("\ufffc", "…").replace(/\s+/g, " ");
-      out.push({ from: x.at[i], to: x.to[j - 1], parts, found: clean(x.text.slice(i, j)), before: clean(x.text.slice(Math.max(0, i - 40), i)), after: clean(x.text.slice(j, j + 60)), where: x.where, region: x.region, fixed: (i > 0 && x.at[i - 1] === x.at[i]) || (j < x.text.length && x.at[j] === x.at[j - 1]) });
+      let a = Math.max(0, i - 26), z = Math.min(x.text.length, j + 60);
+      if (a) while (a < i && x.text[a - 1] !== " ") a++;
+      if (z < x.text.length) while (z > j && x.text[z] !== " ") z--;
+      out.push({ near: { from: a < i ? x.at[a] : x.at[i], to: z > j ? x.to[z - 1] : x.to[j - 1] }, from: x.at[i], to: x.to[j - 1], parts, found: clean(x.text.slice(i, j)), before: clean(x.text.slice(Math.max(0, i - 40), i)), after: clean(x.text.slice(j, j + 60)), where: x.where, region: x.region, fixed: (i > 0 && x.at[i - 1] === x.at[i]) || (j < x.text.length && x.at[j] === x.at[j - 1]) });
     }
   }
   return out;

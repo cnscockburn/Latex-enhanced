@@ -200,6 +200,15 @@ export class Pages {
     l.at?.cancel();
     try { l.at = l.page.render({ canvas, viewport }); await l.at.promise; l.dom.querySelector("canvas")?.remove(); l.dom.prepend(canvas); } catch { if (l.drawn === px) l.drawn = 0; }
   }
+  /** The first page, drawn small. */
+  async face(width: number): Promise<HTMLCanvasElement | null> {
+    const l = this.leaves[0];
+    if (!l) return null;
+    const canvas = el("canvas"), viewport = l.page.getViewport({ scale: (width * Math.max(2, devicePixelRatio)) / l.w });
+    canvas.width = Math.ceil(viewport.width); canvas.height = Math.ceil(viewport.height); canvas.style.width = `${width}px`;
+    await l.page.render({ canvas, viewport }).promise;
+    return canvas;
+  }
   private redraw() { const v = this.roll.getBoundingClientRect(); for (const l of this.leaves) { const r = l.dom.getBoundingClientRect(); if (r.bottom > v.top - 900 && r.top < v.bottom + 900) void this.draw(l); } this.follow(true); }
   /** A line of the text these pages were made from, as it is numbered now. */
   private now(path: string, line: number) { const a = this.from.get(path), b = this.x.desk()?.texts.get(path); return a !== undefined && b !== undefined ? carry(a, b, line) : line; }

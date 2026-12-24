@@ -21,6 +21,11 @@
       <button id="t-changes" type="button" aria-keyshortcuts="Control+Shift+G" title="What has changed, earlier versions and sharing (Ctrl+Shift+G)" hidden>Changes<span class="t-n"></span></button>
       <button id="t-export" type="button" title="Check the paper, then save the PDF or the files for a journal">Export</button>
     </nav>
+    <div id="mode" class="seg" role="radiogroup" aria-label="Edit, review or view">
+      <button type="button" role="radio" data-m="edit" title="Write in the paper (Ctrl+Shift+E for the next)">Edit</button>
+      <button type="button" role="radio" data-m="review" title="Suggest edits and add tasks. The paper itself doesn’t change">Review</button>
+      <button type="button" role="radio" data-m="view" title="Read the paper with nothing in the way">View</button>
+    </div>
     <button id="press" type="button" aria-pressed="false" aria-label="PDF preview" aria-keyshortcuts="Control+Enter" title="PDF preview (Ctrl+Enter)">
       <svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M5 2.750h7l3.500 3.500v11H5zM12 2.750v3.500h3.500M7.750 10h5M7.750 13h5"/></svg>
       <span class="press-t">PDF</span><span class="pip-n"></span>

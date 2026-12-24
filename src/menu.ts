@@ -32,8 +32,8 @@ export class PaperMenu extends Sheet {
   constructor(back: () => void) { super("paper-menu", "This paper", back); }
   show(from: HTMLElement, x: About, recent: Promise<Row[]>) {
     if (this.box.open) return;
-    const row = (r: Row) => {
-      const now = el("span", "pm-now"), b = button("pm-row", () => this.shut(r.run), el("span", "", r.name), now, ...(r.hint ? [el("span", "p-hint", r.hint)] : []));
+    const row = (r: Row, _?: number, all: Row[] = []) => {
+      const now = el("span", "pm-now"), b = button("pm-row", () => this.shut(r.run), el("span", "", r.name), now, ...(all.some((x) => x.hint) ? [el("span", "p-hint", r.hint ?? "")] : []));
       if (typeof r.now === "string") now.textContent = r.now; else void r.now?.then((t) => { now.textContent = t; }, () => {});
       return b;
     };
@@ -52,6 +52,9 @@ export class LookSheet extends Sheet {
   show(from: HTMLElement | null) { if (this.box.open) return; this.draw(); this.hang(from); this.box.querySelector<HTMLElement>("[aria-checked=true]")?.focus(); }
   private draw() {
     const s = this.get(), put = (x: Partial<Looks>, name: string) => { this.set(x); this.draw(); this.box.querySelector<HTMLElement>(`[data-k="${CSS.escape(name)}"]`)?.focus(); };
+    /** Something that is only ever on or off. */
+    const flip = (label: string, key: "contrast" | "steady" | "count" | "correct") => { const i = el("input", "switch"); i.type = "checkbox"; i.checked = s[key]; i.dataset.k = label; i.setAttribute("role", "switch"); i.onchange = () => put({ [key]: i.checked }, label); return el("label", "l-row", el("span", "", label), i); };
+    const part = (name: string, ...rows: Node[]) => el("section", "l-part", el("h3", "", name), ...rows);
     const one = (label: string, list: [string, Partial<Looks>, boolean][]) => {
       const g = el("div", "seg", ...list.map(([name, x, on]) => { const b = button("", () => put(x, `${label}${name}`), name); b.dataset.k = `${label}${name}`; b.setAttribute("role", "radio"); b.setAttribute("aria-checked", String(on)); b.tabIndex = on ? 0 : -1; return b; }));
       // One stop for Tab, and arrow keys between the choices.
@@ -60,14 +63,17 @@ export class LookSheet extends Sheet {
     };
     const size = el("input"); size.type = "range"; size.min = "15"; size.max = "28"; size.value = String(s.size); size.setAttribute("aria-label", "Text size"); size.oninput = () => this.set({ size: Number(size.value) });
     this.box.replaceChildren(el("h2", "", "Settings"),
-      one("Colours", [["Light", { theme: "light" }, s.theme === "light"], ["Dark", { theme: "dark" }, s.theme === "dark"], ["Match system", { theme: "auto" }, s.theme === "auto"]]),
-      one("Contrast", [["Standard", { contrast: false }, !s.contrast], ["High", { contrast: true }, s.contrast]]),
-      el("div", "l-row", el("span", "", "Text size"), el("div", "l-size", el("span", "l-a", "A"), size, el("span", "l-a big", "A"))),
-      one("Focus while you write", [["This paragraph", { fade: true, para: true }, s.fade && s.para], ["This section", { fade: true, para: false }, s.fade && !s.para], ["Off", { fade: false }, !s.fade]]),
-      one("Current line", [["Stays at one height", { steady: true }, s.steady], ["Moves down the page", { steady: false }, !s.steady]]),
-      one("Word count", [["Shown", { count: true }, s.count], ["Hidden", { count: false }, !s.count]]),
-      one("Spelling", [["Match the paper", { spell: "auto" }, s.spell === "auto"], ["British", { spell: "british" }, s.spell === "british"], ["American", { spell: "american" }, s.spell === "american"], ["Off", { spell: "off" }, s.spell === "off"]]),
-      one("Correct slips as you type", [["On", { correct: true }, s.correct], ["Off", { correct: false }, !s.correct]]),
+      part("Look",
+        one("Colours", [["Light", { theme: "light" }, s.theme === "light"], ["Dark", { theme: "dark" }, s.theme === "dark"], ["Match system", { theme: "auto" }, s.theme === "auto"]]),
+        el("div", "l-row", el("span", "", "Text size"), el("div", "l-size", el("span", "l-a", "A"), size, el("span", "l-a big", "A"))),
+        flip("High contrast", "contrast")),
+      part("Writing",
+        one("Fade all but", [["This paragraph", { fade: true, para: true }, s.fade && s.para], ["This section", { fade: true, para: false }, s.fade && !s.para], ["Nothing", { fade: false }, !s.fade]]),
+        flip("Keep the current line at one height", "steady"),
+        flip("Show the word count", "count")),
+      part("Spelling",
+        one("Dictionary", [["Match the paper", { spell: "auto" }, s.spell === "auto"], ["British", { spell: "british" }, s.spell === "british"], ["American", { spell: "american" }, s.spell === "american"], ["Off", { spell: "off" }, s.spell === "off"]]),
+        flip("Correct slips as you type", "correct")),
       el("p", "l-end", button("act", () => this.shut(), "Done")));
   }
 }

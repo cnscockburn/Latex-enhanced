@@ -1,5 +1,6 @@
 /** What has changed in the paper, its history, and sharing it: git, shown as prose. */
-import { compare, type Passage, type Piece } from "./diff";
+import { compare, type Passage } from "./diff";
+import { changesIn, drawPassage, headed } from "./passage";
 import { settled, weave, type Part } from "./clash";
 import { ago, needsTrust, plainly, since, suggest, under, type Changed, type Choice, type Clash, type Git, type How, type Milestone, type Status, type Version } from "./git";
 import type { Doc } from "./parse";
@@ -23,34 +24,10 @@ export interface Told { text: string; path: string; use(was: string): void }
 interface Pick { path: string; how: "mine" | "theirs" | "blend" | "own" | null; own: string; held: boolean }
 interface Settling { git: Git; clash: Clash; files: { path: string; crlf: boolean; parts: Part[] | null; mine: string; theirs: string; picks: Pick[] }[] }
 const TEXT = /\.(tex|bib|sty|cls|bst|txt|md|csv)$|(^|\/)\.gitignore$/i, SAID: Record<How, string> = { A: "New", M: "Changed", D: "Removed", U: "Unfinished merge" };
-const CODE = /\\(begin|end|usepackage|documentclass|includegraphics|(re)?newcommand|def|bibliography|input|include|label|toprule|midrule|hline|item)\b|(?<!\\)&|^\s*%/m;
 const words = (b: Uint8Array | null) => (b ? new TextDecoder().decode(b).replaceAll("\r\n", "\n") : "");
 const button = (cls: string, run: () => void, ...x: (Node | string)[]) => { const b = el("button", cls, ...x); b.type = "button"; b.onclick = run; return b; };
 const many = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
-/** An unchanged heading line, with its label. */
-const HEAD = /^\s*\\(?:chapter|(?:sub){0,2}section)\*?\{(?:[^{}\n]|\{[^{}\n]*\})*\}[ \t]*(?:\n?[ \t]*\\label\{[^}\n]*\})?[ \t]*\n/;
-/** One changed passage as it reads, with what went struck out and what came underlined. */
-export function drawPassage(p: Passage, path: string, text: string, doc: Doc, whole = false): { code: boolean; nodes: (Node | string)[] } {
-  // The abstract is prose, so its wrapping isn’t shown unless that is what changed.
-  const plain = /\\(begin|end)\{abstract\}/, abstract = /\.tex$/i.test(path) && p.pieces.some((x) => plain.test(x.t)) && p.pieces.every((x) => !x.s || !plain.test(x.t));
-  if (abstract) p = { ...p, pieces: p.pieces.map((x) => ({ ...x, t: x.t.replace(/\s*\\(begin|end)\{abstract\}\s*/g, "") })) };
-  // A heading straight above a paragraph is named over it, so the paragraph still reads as prose.
-  const top = p.pieces[0], head = top && !top.s && /\.tex$/i.test(path) ? HEAD.exec(top.t)?.[0].length ?? 0 : 0;
-  if (head) p = { at: p.at + head, pieces: [{ ...top, t: top.t.slice(head) }, ...p.pieces.slice(1)].filter((x) => x.t) };
-  const all = p.pieces.map((x) => x.t).join(""), code = !/\.tex$/i.test(path) || CODE.test(all), nodes: (Node | string)[] = [];
-  const draw = (x: Piece, first: boolean, last: boolean): Node | string => {
-    // Long stretches that didn't change are cut short, keeping the words beside the change.
-    let t = x.t;
-    if (!whole && !x.s && t.length > 260) { const l = t.slice(0, 110).replace(/\S*$/, ""), r = t.slice(-110).replace(/^\S*/, ""); t = `${first ? "" : l}… ${last ? "" : r}`; if ((t.match(/(?<!\\)\$/g)?.length ?? 0) % 2 || /\\[a-z]*\s*…|\{[^}]*…/.test(t)) t = x.t; }
-    const body: Node = code ? document.createTextNode(t) : richText(t, doc), inside = !code && t.trim() && !body.textContent!.trim() ? document.createTextNode(t) : body;
-    return x.s ? el(x.s < 0 ? "del" : "ins", "", inside) : el("span", "", inside);
-  };
-  const near = abstract ? "Abstract" : under(text, p.at);
-  if (near && !code) nodes.push(el("span", "v-where", richText(near, doc)));
-  nodes.push(...p.pieces.map((x, i) => draw(x, i === 0, i === p.pieces.length - 1)));
-  return { code, nodes };
-}
 export class Versions {
   private box = el("dialog", "map vers");
   private get: (() => Desk) | null = null;
@@ -67,6 +44,7 @@ export class Versions {
   private files: Changed[] = [];
   private on = new Set<string>();
   private lit: string | null = null;
+  /** The box to tick beside a file, when there is more than one. */ private tick: ((f: Changed) => HTMLElement) | null = null;
   private turn = 0;
   private busy = false;
   /** The changes on show, in order, for stepping through them in the paper. */ private trail: { path: string; line: number; near: string; past: number }[] = [];
@@ -202,10 +180,12 @@ export class Versions {
     else if (!this.files.length) top.append(el("p", "v-calm", st.first ? "Nothing to save yet." : "The paper hasn’t changed since the last version."));
     else {
       const tick = (f: Changed) => { const c = el("input"); c.type = "checkbox"; c.checked = this.on.has(f.path); c.onchange = () => { if (c.checked) this.on.add(f.path); else this.on.delete(f.path); this.propose(); }; return el("label", "v-file", c, el("span", "path", f.path), el("span", "quiet", SAID[f.how])); };
-      top.append(el("div", "v-say", this.said, button("act r-go", () => void this.commit(), "Save version")), ...ours.map(tick));
+      // Each file is named once, over its changes, and only when there is more than one to tell apart.
+      this.tick = ours.length > 1 ? tick : null;
+      top.append(el("div", "v-say", this.said, button("act r-go", () => void this.commit(), "Save version")));
       if (other.length) { const d = el("details", "v-other", el("summary", "", `${many(other.length, "other file")} changed in this folder`), ...other.map(tick)); d.open = !ours.length || other.some((f) => this.on.has(f.path)); top.append(d); }
     }
-    if (ours.length) top.append(el("p", "quiet v-tip", st.first ? "" : "Changes since the last version are below. Click one to see it in the paper."));
+    if (ours.length) top.append(el("p", "quiet v-tip", st.first ? "" : `${ours.length > 1 ? "Untick a file to leave it out of this version. " : ""}Click a change to see it in the paper.`));
     this.main.replaceChildren(top); this.ready();
     await this.passages(n, ours, (p) => (st.first ? Promise.resolve(null) : git.blob("HEAD", p)), (p) => { const t = this.x.texts.get(p); return t === undefined ? this.x.read(p) : Promise.resolve(t); }, top, true);
     for (const f of this.files) if (!this.told.has(f.path)) this.told.set(f.path, { path: f.path, how: f.how, from: "", to: "" });
@@ -231,6 +211,7 @@ export class Versions {
   private ready() { const b = this.main.querySelector<HTMLButtonElement>(".v-say .r-go"); if (b) b.disabled = !this.said.value.trim() || !this.files.some((f) => this.on.has(f.path)); }
   /** Every changed passage, file by file. */
   private async passages(n: number, files: Changed[], old: (p: string) => Promise<Uint8Array | null>, now: (p: string) => Promise<Uint8Array | string | null>, top: Node, live: boolean) {
+    const tick = live ? this.tick : null, idle: Changed[] = [];
     this.trail = []; const shown = live || this.with === "now";
     const order = [...files].sort((a, b) => Number(/\.tex$/i.test(b.path)) - Number(/\.tex$/i.test(a.path)) || a.path.localeCompare(b.path)), quiet: Changed[] = [];
     for (const f of order) {
@@ -239,22 +220,25 @@ export class Versions {
       if (n !== this.turn) return;
       // A file that is there now may not have been in the older version, or the other way round.
       const from = words(a), to = typeof b === "string" ? b : words(b); if (live) this.told.set(f.path, { ...f, from, to });
-      const list = compare(from, to), fold = !from || !to;
-      if (!list.length) continue;
-      const count = list.length, body = el("div", "v-list", ...list.slice(0, 80).map((p) => this.passage(p, f.path, to, shown))), head = [el("span", "path", f.path), el("span", "quiet", fold ? SAID[f.how] : many(count, "change"))];
+      const list = changesIn(f.path, from, to), fold = !from || !to;
+      if (!list.length) { idle.push(f); continue; }
+      const count = list.length, over = headed(), body = el("div", "v-list", ...list.slice(0, 80).map((p) => this.passage(p, f.path, to, shown, over))), says = fold ? SAID[f.how] : many(count, "change"), named = tick?.(f), head = [named ?? el("span", "path", f.path), el("span", "quiet", says)];
+      named?.querySelector(".quiet")?.remove();
       if (count > 80) body.append(el("p", "quiet", `And ${count - 80} more.`));
       // A whole new file says little as a change, so it stays folded.
+      if (live && !named && !fold) { this.main.append(el("section", "v-of alone", body)); continue; }
       const d = el("details", "v-of", el("summary", "", ...head), body); d.open = !fold; this.main.append(d);
     }
     if (n !== this.turn) return;
     const back = this.resume === null ? null : this.main.querySelectorAll<HTMLElement>("button.v-p")[this.resume];
-    this.resume = null; if (back) { back.closest("details")!.open = true; back.scrollIntoView({ block: "center" }); back.focus({ preventScroll: true }); }
+    this.resume = null; if (back) { const d = back.closest("details"); if (d) d.open = true; back.scrollIntoView({ block: "center" }); back.focus({ preventScroll: true }); }
+    if (tick && quiet.length + idle.length) this.main.append(el("div", "v-of", ...[...quiet, ...idle].map(tick)));
     if (quiet.length && !live) this.main.append(el("div", "v-of", ...quiet.slice(0, 40).map((f) => el("p", "v-file", el("span", "path", f.path), el("span", "quiet", SAID[f.how])))));
     if (this.main.lastChild === top && !live) this.main.append(el("p", "quiet", files.length ? "Only spacing changed." : "Nothing in this folder changed."));
   }
-  private passage(p: Passage, path: string, text: string, live: boolean): HTMLElement {
-    const { code, nodes } = drawPassage(p, path, text, this.x.doc), box = el(live ? "button" : "div", `v-p${code ? " code" : ""}`);
-    box.append(...nodes);
+  private passage(p: Passage, path: string, text: string, live: boolean, over: ReturnType<typeof headed>): HTMLElement {
+    const d = drawPassage(p, path, text, this.x.doc), box = el(live ? "button" : "div", `v-p${d.code ? " code" : ""}`);
+    box.append(...over(d));
     if (box instanceof HTMLButtonElement) { box.type = "button"; box.title = "Show in the paper"; const now = p.pieces.filter((k) => k.s >= 0).map((k) => k.t).join(""), first = p.pieces.findIndex((k) => k.s !== 0), before = p.pieces.slice(0, Math.max(0, first)).map((k) => k.t).join("").length, i = this.trail.push({ path, line: text.slice(0, p.at).split("\n").length, near: now.trim().slice(0, 60), past: Math.max(0, before - (now.length - now.trimStart().length)) }) - 1; box.onclick = () => this.follow(i); }
     return box;
   }
@@ -307,7 +291,7 @@ export class Versions {
   /** Both versions of each passage, side by side, until every one is decided. Nothing has been brought in yet. */
   private settle(s: Settling) {
     const who = s.clash.who || "Someone else", first = who.split(" ")[0], all = s.files.flatMap((f) => f.picks), of = el("p", "quiet"), go = button("act r-go", () => void this.joined(s), "Merge"), list = el("div", "j-list");
-    const count = () => { const k = all.filter((p) => p.how && !(p.how === "own" && p.held)).length; of.textContent = all.length ? `${k} of ${all.length} decided` : "Nothing to decide"; go.disabled = k < all.length; };
+    const count = () => { const k = all.filter((p) => p.how && !(p.how === "own" && p.held)).length; of.textContent = all.length > 1 ? `${k} of ${all.length} decided` : ""; go.disabled = k < all.length; };
     let id = 0;
     const one = (p: Pick, path: string, near: string | undefined, sides: { how: Pick["how"]; name: string; show: Node[]; wide?: boolean }[], own: boolean) => {
       const code = !/\.tex$/i.test(path), name = `clash-${id++}`, write = el("div", "j-own"), box = el("fieldset", "j-one", el("legend", "", near ? richText(near, this.x.doc) : path)), row = el("div", "j-sides");
@@ -340,7 +324,7 @@ export class Versions {
       }
     }
     count();
-    this.box.replaceChildren(el("div", "map-in j-in", el("header", "", el("div", "", el("h2", "", all.length ? `You and ${first} changed the same words` : "Your changes don’t conflict"), el("p", "", `Choose what the paper should say. ${who} saved their version ${since(s.clash.when)}. Nothing changes until you merge.`)), el("div", "map-do", button("act", () => { this.settling = null; this.tell("Nothing was brought in. Get changes again when you’re ready."); this.frame(); }, "Not now"), button("act", () => this.close(), "Close"))), this.news, list, el("div", "j-end", of, go)));
+    this.box.replaceChildren(el("div", "map-in j-in", el("header", "", el("div", "", el("h2", "", all.length ? `You and ${first} changed the same words` : "Your changes don’t conflict"), el("p", "", `Choose what the paper should say. ${who} saved their version ${since(s.clash.when)}. Nothing changes until you merge.`)), el("div", "map-do", button("act", () => this.close(), "Close"))), this.news, list, el("div", "j-end", of, button("act", () => { this.settling = null; this.tell("Nothing was brought in. Get changes again when you’re ready."); this.frame(); }, "Not now"), go)));
     this.box.scrollTop = 0; this.box.querySelector<HTMLElement>(".j-list input")?.focus({ preventScroll: true });
   }
   private async joined(s: Settling) {
