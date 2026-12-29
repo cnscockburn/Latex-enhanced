@@ -35,13 +35,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - run: npm audit --audit-level=moderate
-        if: always()
+      # Both lists are checked, even when the first one finds something.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: ${{ !cancelled() }}
         with:
           path: ~/.cargo/bin/cargo-audit
           key: cargo-audit-0.22-${{ runner.os }}
       - run: command -v cargo-audit || cargo install cargo-audit --version "^0.22" --locked
+        if: ${{ !cancelled() }}
       - run: cargo audit --file src-tauri/Cargo.lock
+        if: ${{ !cancelled() }}
 
   app:
     name: Windows app
