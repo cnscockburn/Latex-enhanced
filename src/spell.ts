@@ -145,7 +145,8 @@ export const spellPiece = (doc: () => Doc): Extension => [checking((v) => { cons
 let box: HTMLDialogElement;
 function make() {
   box = el("dialog", "slips"); document.body.append(box);
-  box.onclick = (e) => { if (e.target === box) box.close(); };
+  // A click outside closes it, and still counts if it was on the way back to where you came from.
+  box.onclick = (e) => { if (e.target !== box) return; box.close(); document.elementsFromPoint(e.clientX, e.clientY).find((n) => n.closest(".tour"))?.closest("button")?.click(); };
   box.onkeydown = (e) => {
     const all = [...box.querySelectorAll("button")], i = all.indexOf(document.activeElement as HTMLButtonElement), by = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
     if (by) { e.preventDefault(); all[(i + by + all.length) % all.length]?.focus(); }

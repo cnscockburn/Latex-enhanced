@@ -11,7 +11,7 @@
 | `Ctrl+Shift+O` | Open a paper's folder |
 | `Ctrl+O` | Open a single file |
 | `Ctrl+S` | Save |
-| `Ctrl+Shift+S` | Save a copy of the main file |
+| `Ctrl+Shift+S` | Save the whole paper in a new folder and carry on there |
 | `Ctrl+Enter` | Open, update or close the PDF preview |
 
 ## Writing
@@ -35,6 +35,7 @@
 | `Ctrl+Shift+L` | Open Tasks |
 | `Ctrl+Alt+M` | Add a task about the selected words |
 | `Ctrl+Alt+E` | Suggest an edit to the selected words |
+| `Alt+Left` | In Plan, go back to where you were before following a link |
 | `Ctrl+Shift+G` | Open Changes |
 | `Ctrl+Shift+H` | Open Passage history |
 

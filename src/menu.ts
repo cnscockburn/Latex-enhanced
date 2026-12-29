@@ -32,8 +32,8 @@ export class PaperMenu extends Sheet {
   constructor(back: () => void) { super("paper-menu", "This paper", back); }
   show(from: HTMLElement, x: About, recent: Promise<Row[]>) {
     if (this.box.open) return;
-    const row = (r: Row, _?: number, all: Row[] = []) => {
-      const now = el("span", "pm-now"), b = button("pm-row", () => this.shut(r.run), el("span", "", r.name), now, ...(all.some((x) => x.hint) ? [el("span", "p-hint", r.hint ?? "")] : []));
+    const row = (r: Row) => {
+      const now = el("span", "pm-now"), b = button("pm-row", () => this.shut(r.run), el("span", "", r.name), now, ...(r.hint ? [el("span", "p-hint", r.hint)] : []));
       if (typeof r.now === "string") now.textContent = r.now; else void r.now?.then((t) => { now.textContent = t; }, () => {});
       return b;
     };

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { addPoint, addThing, dropRow, moveRow, planOf, setPoint, startWriting } from "../src/plan";
+import { addPoint, addRef, addThing, dropRow, moveRow, planOf, setPoint, startWriting } from "../src/plan";
 import { parse } from "../src/parse";
+import { targets } from "../src/elements";
 import { readNotes } from "../src/notes";
 import type { Change } from "../src/plot";
 
@@ -101,4 +102,27 @@ describe("the plan", () => {
     const { d, p } = read(paper);
     expect(moveRow(paper, d, p[1].rows[0], p[1], p[1].rows[1])).toBeNull();
   });
+});
+
+describe("who wrote it", () => {
+  const at = (author: string) => { const s = `\\documentclass{article}\n\\begin{document}\n\\title{T}\n${author}\n\\maketitle\n\nFirst words here.\n\n\\section{A}\n\nMore.\n\\end{document}\n`, d = parse(s); return planOf(s, d).flatMap((q) => q.rows.map((r) => r.said)); };
+  it("is not a paragraph, on one line or several", () => {
+    for (const a of ["\\author{Ann}", "\\author{\\IEEEauthorblockN{Ann}\n\\IEEEauthorblockA{Leeds}\n\\thanks{Funded}}", "\\author[1]{Ann\n\\and Bo}"]) expect(at(a)).toEqual(["First words here.", "More."]);
+  });
+  it("does not swallow the paper when a brace is missing", () => expect(at("\\author{Ann")).toContain("More."));
+});
+
+describe("referring to something", () => {
+  const doc = (body: string, setup = "") => `\\documentclass{article}\n${setup}\\begin{document}\n${body}\n\n\\begin{table}\n\\caption{Times}\n\\end{table}\n\\end{document}\n`;
+  const add = (body: string, setup = "") => { const s = doc(body, setup), d = parse(s), c = addRef(s, d, planOf(s, d)[0].rows[0], targets(s, d).find((t) => t.kind === "Table")!); return c && apply(s, c.changes); };
+  it("goes before the full stop, and gives the thing a label", () => {
+    const out = add("It is slow.")!;
+    expect(out).toContain("It is slow (see Table~\\ref{tab:times}).\n"); expect(out).toContain("\\caption{Times}\\label{tab:times}");
+  });
+  it("goes in the words, not in a comment or a point below them", () => {
+    expect(add("It is slow. % why?\n% POINT: Slow\n% TODO: Check")!).toContain("It is slow (see Table~\\ref{tab:times}). % why?\n% POINT: Slow\n");
+  });
+  it("uses the paper's own command", () => expect(add("It is slow", "\\usepackage{cleveref}\n")!).toContain("slow (see \\cref{tab:times})\n"));
+  it("leaves lists alone", () => expect(add("\\begin{itemize}\n\\item One\n\\end{itemize}")).toBe(null));
+  it("keeps a sentence ending in a citation or maths whole", () => { expect(add("It is slow \\cite{a}.")!).toContain("\\cite{a} (see"); expect(add("It is $x$.")!).toContain("$x$ (see"); });
 });

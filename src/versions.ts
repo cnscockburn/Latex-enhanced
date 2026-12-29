@@ -5,6 +5,7 @@ import { settled, weave, type Part } from "./clash";
 import { ago, needsTrust, plainly, since, suggest, under, type Changed, type Choice, type Clash, type Git, type How, type Milestone, type Status, type Version } from "./git";
 import type { Doc } from "./parse";
 import { Piece as Editor } from "./piece";
+import { tour, touring } from "./tour";
 import { trace } from "./trace";
 import { el, richText } from "./render";
 
@@ -48,8 +49,7 @@ export class Versions {
   private turn = 0;
   private busy = false;
   /** The changes on show, in order, for stepping through them in the paper. */ private trail: { path: string; line: number; near: string; past: number }[] = [];
-  /** The change to come back to. */ private resume: number | null = null;
-  private tour = el("div", "tour");
+  /** The change to come back to. */ private resume: number | null = null; private seen: { path: string; near: string } | null = null;
   private news = el("p", "news");
   private main = el("div", "v-main");
   private side = el("nav", "tell");
@@ -57,7 +57,6 @@ export class Versions {
   constructor(private back: () => void) {
     document.body.append(this.box);
     this.box.setAttribute("aria-label", "Changes to this paper"); this.side.setAttribute("aria-label", "History"); this.news.setAttribute("role", "status");
-    this.tour.hidden = true; this.tour.setAttribute("role", "toolbar"); this.tour.setAttribute("aria-label", "Changes in the paper"); document.body.append(this.tour);
     this.said.rows = 1; this.said.placeholder = "What did you change?"; this.said.setAttribute("aria-label", "What did you change?");
     this.said.onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void this.commit(); } };
     this.said.onfocus = () => { if (this.hint && this.said.value === this.hint) this.said.select(); };
@@ -68,19 +67,20 @@ export class Versions {
   private close() { this.box.close(); this.back(); }
   private tell(t: string, bad = false) { this.news.textContent = t; this.news.classList.toggle("bad", bad); }
   /** Leaves the paper's own view as it was: another paper is open, or the person is done. */
-  leave() { this.tour.hidden = true; this.resume = null; }
+  leave() { if (touring("Changes")) tour(null); this.resume = null; }
   /** Shows one change where it is in the paper, with a way to the next and back to the list. */
   private follow(i: number) {
     const t = this.trail[i], n = this.trail.length;
     if (!t) return;
     if (this.box.open) this.close();
-    const step = (by: number, name: string) => { const b = button("act", () => this.follow(i + by), name); b.disabled = !this.trail[i + by]; return b; }, x = button("act", () => { this.leave(); this.back(); }, "Done");
-    this.tour.replaceChildren(button("act r-go", () => { this.resume = i; void this.show(this.get!); }, "Back to Changes"), el("span", "", `Change ${i + 1} of ${n}`), step(-1, "Previous"), step(1, "Next"), x);
-    this.tour.hidden = false; this.x.goTo(t.path, t.line, t.near, t.past);
+    // However Changes is opened next, it opens here.
+    this.resume = i; this.seen = t;
+    tour({ page: "Changes", back: () => void this.show(this.get!), what: "Change", i, n, step: (by) => this.follow(i + by), done: () => { this.leave(); this.back(); } });
+    this.x.goTo(t.path, t.line, t.near, t.past);
   }
   async show(get: () => Desk) {
     if (this.box.open) return;
-    this.tour.hidden = true;
+    if (touring("Changes")) tour(null);
     this.get = get; if (this.resume === null) { this.lit = null; this.with = ""; } this.tell("");
     this.box.replaceChildren(el("div", "map-in", el("p", "quiet", "Loading history…"))); this.box.showModal();
     await this.fresh(true);
@@ -230,7 +230,8 @@ export class Versions {
       const d = el("details", "v-of", el("summary", "", ...head), body); d.open = !fold; this.main.append(d);
     }
     if (n !== this.turn) return;
-    const back = this.resume === null ? null : this.main.querySelectorAll<HTMLElement>("button.v-p")[this.resume];
+    // The list may have changed since: the same words are looked for first, then the same place in it.
+    const all = this.main.querySelectorAll<HTMLElement>("button.v-p"), same = this.trail.findIndex((t) => t.path === this.seen?.path && t.near === this.seen.near), back = this.resume === null ? null : all[same >= 0 ? same : Math.min(this.resume, all.length - 1)] ?? null;
     this.resume = null; if (back) { const d = back.closest("details"); if (d) d.open = true; back.scrollIntoView({ block: "center" }); back.focus({ preventScroll: true }); }
     if (tick && quiet.length + idle.length) this.main.append(el("div", "v-of", ...[...quiet, ...idle].map(tick)));
     if (quiet.length && !live) this.main.append(el("div", "v-of", ...quiet.slice(0, 40).map((f) => el("p", "v-file", el("span", "path", f.path), el("span", "quiet", SAID[f.how])))));

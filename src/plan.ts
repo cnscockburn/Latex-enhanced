@@ -4,9 +4,9 @@
  * A point is one sentence about what a paragraph says, kept as a `POINT:` comment under it (`src/notes.ts`).
  * One with no paragraph above it is still to be written. This is pure: every change is given back, not made.
  */
-import { captionSpan } from "./elements";
+import { captionSpan, has, refSource, type Target } from "./elements";
 import { footOf, readNotes, removeNote, changeNote, type Note } from "./notes";
-import type { Doc, Obj, Span } from "./parse";
+import { closeBrace, type Doc, type Obj, type Span } from "./parse";
 import { readPlot, type Change } from "./plot";
 import { sketches } from "./diagrams";
 
@@ -27,8 +27,11 @@ export interface Part { region: number; title: string; mark: string; level: numb
 const MARKS = /[\ue000-\ue003]/, blankLine = (l: string) => !l.trim();
 const LIST = /^\s*\\(begin|end)\{(itemize|enumerate|description)\}/, QUOTE = /^\s*\\begin\{(quote|quotation|displayquote)\}/, CODE = /^\s*\\begin\{(verbatim|lstlisting|minted|algorithm|algorithmic)\*?\}/;
 
+const FLOATS = /\\begin\{(figure|table|quote|quotation|equation|align|verbatim|lstlisting)\*?\}[\s\S]*?\\end\{\1\*?\}/g;
+/** A paragraph as one run of words, still in LaTeX, without its notes or what floats beside it. */
+export const proseOf = (t: string) => t.replace(FLOATS, " ").replace(/(?<!\\)%.*\n?/g, "").replace(/\\(?:begin|end)\{(?:itemize|enumerate|description)\}(?:\[[^\]]*\])?|\\item\b(?:\[[^\]]*\])?|\\label\{[^}]*\}/g, " ").replace(/\s+/g, " ").trim();
 const sentence = (t: string) => {
-  const x = t.replace(/(?<!\\)%.*\n?/g, "").replace(/\\(?:begin|end)\{(?:itemize|enumerate|description)\}(?:\[[^\]]*\])?|\\item\b(?:\[[^\]]*\])?|\\label\{[^}]*\}/g, " ").replace(/\s+/g, " ").trim();
+  const x = proseOf(t);
   return (/^.*?(?<!\b(?:e\.g|i\.e|et al|cf|Fig|Figs|Eq|Dr|vs|[A-Z]))[.!?][)'”’]*(?=\s|$)/.exec(x)?.[0] ?? x).trim();
 };
 function thingOf(s: string, d: Doc, o: Obj): Thing {
@@ -83,7 +86,9 @@ export function planOf(s: string, d: Doc): Part[] {
       give({ sort: quote ? "quotation" : "code", name: quote ? "Quotation" : "Code", obj: null, planned: null, from: p, to: Math.min(stop, d.bodyTo) }, p, Math.min(stop, d.bodyTo));
       p = stop + 1; continue;
     }
-    if (/^\s*\\(title|author|date|affil|affiliation|address|email|institute|thanks|keywords)\b/.test(l)) { p = e + 1; continue; }
+    // Who wrote it isn't a paragraph, however many lines it takes.
+    const about = /^\s*\\(?:title|author|date|affil|affiliation|address|email|institute|thanks|keywords|markboth|IEEEpubid)\b\*?\s*(?:\[[^\]]*\]\s*)?/.exec(l);
+    if (about) { const open = p + about[0].length, shut = s[open] === "{" ? closeBrace(s, open) : -1; p = Math.max(e, shut > 0 && shut < d.bodyTo ? end(shut) : e) + 1; continue; }
     const li = LIST.exec(l);
     if (li) { if (li[1] === "begin") { cur ??= row(p, e, { written: true, at: p }); depth++; } else depth = Math.max(0, depth - 1); if (cur) cur.to = e; p = e + 1; continue; }
     if (/^\s*\\begin\{(abstract|IEEEkeywords|keywords?)\}/i.test(l)) {
@@ -100,7 +105,7 @@ export function planOf(s: string, d: Doc): Part[] {
   settle();
   for (const q of parts) for (const r of q.rows) {
     const src = s.slice(r.from, r.to);
-    r.said = r.written ? sentence(src.replace(/\\begin\{(figure|table|quote|quotation|equation|align|verbatim|lstlisting)\*?\}[\s\S]*?\\end\{\1\*?\}/g, " ")) : "";
+    r.said = r.written ? sentence(src) : "";
     r.whole = !MARKS.test(src) && [...src.matchAll(/(?<!\\)%.*|\\(begin|end)\{/g)].reduce((n, m) => n + (m[1] === "begin" ? 1 : m[1] === "end" ? -1 : 0), 0) === 0;
   }
   // A figure or table goes with the first paragraph of its section that mentions it, wherever LaTeX lets it float to.
@@ -152,6 +157,23 @@ export function dropRow(s: string, r: Row): Change[] {
 export const addThing = (r: Row, sort: Sort, text = ""): Change[] => [{ from: r.to, to: r.to, insert: `\n${line(text, sort)}` }];
 export const setThing = (s: string, t: Thing, text: string): Change[] | null => (!t.planned || flat(text) === t.planned.text ? null : reword(s, t.planned, flat(text)));
 export const dropThing = (s: string, t: Thing): Change[] => (t.planned ? [removeNote(s, t.planned)] : []);
+/** Refers to something at the end of a paragraph, before its full stop. Null where the paragraph doesn't end in words. */
+export function addRef(s: string, d: Doc, r: Row, t: Target): { changes: Change[]; label: string } | null {
+  if (!r.written) return null;
+  let at = Math.min(footOf(s, d, r.at), r.to);
+  // Back over notes and comments under it, to its last line of words.
+  for (;;) {
+    const from = Math.max(r.at, s.lastIndexOf("\n", at - 1) + 1), l = s.slice(from, at), words = l.replace(/(?<!\\)%.*$/, "").trimEnd();
+    if (words.trim()) { if (/^\s*\\(begin|end)\{/.test(l)) return null; at = from + words.length; break; }
+    if (from <= r.at) return null;
+    at = from - 1;
+  }
+  if (/[.!?:;,]$/.test(s.slice(r.at, at)) && s[at - 2] !== "\\") at--;
+  // Not inside maths, a citation or anything else that is drawn whole.
+  if (d.objs.some((o) => o.from < at && at < o.to)) return null;
+  const label = t.label ?? t.fresh!.label;
+  return { label, changes: [...(t.fresh ? [{ from: t.fresh.at, to: t.fresh.at, insert: `\\label{${label}}` }] : []), { from: at, to: at, insert: ` (see ${refSource(t, label, "see ", has(s, d, "cleveref")).insert})` }].sort((a, b) => a.from - b.from) };
+}
 /** Moves a paragraph, with its point and what sits under it, to before another or to the end of a section. */
 export function moveRow(s: string, d: Doc, r: Row, q: Part, before: Row | null): Change[] | null {
   if (!r.whole || r === before) return null;

@@ -74,7 +74,10 @@ export function offer(files: Differs[], when: string, doc: Doc): Promise<boolean
 
 export const ELSEWHERE = "this paper is open in another window";
 /** For the browser version. A second tab with the same paper leaves the first one's copy alone. */
-export function browserShelf(id: string): Shelf {
+const held = new Map<string, Shelf>();
+/** One for each paper, kept, so that opening the same paper again doesn't find its own lock in the way. */
+export function browserShelf(id: string): Shelf { const s = held.get(id) ?? shelfFor(id); held.set(id, s); return s; }
+function shelfFor(id: string): Shelf {
   const key = `unsaved:${id}`;
   const mine = new Promise<boolean>((r) => { if (!navigator.locks) { r(true); return; } void navigator.locks.request(key, { ifAvailable: true }, (l) => { r(!!l); return l ? new Promise(() => {}) : undefined; }); });
   return {

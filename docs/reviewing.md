@@ -22,7 +22,19 @@ Select some words and press `Ctrl+Alt+E` to write a new wording. It stays beside
 
 ## Editing flags
 
-"Editing flags", in Tasks, looks for repeated words, unfinished sentences, claims with no reference, undefined abbreviations, long sentences and similar slips. Fix a flag, dismiss it, or add it to your tasks. "What the app looks for" explains each kind, and turns off any you don't want in this paper.
+"Editing flags", in Tasks, looks for repeated words, unfinished sentences, claims with no reference, undefined abbreviations and similar slips. Fix a flag, dismiss it, or add it to your tasks. "What the app looks for" explains each kind, and turns off any you don't want in this paper.
+
+Under "Style" are sentences that are correct but hard to read:
+
+- long sentences, compared with the others in the paper, and dense ones full of abstract nouns
+- nouns in place of verbs, such as "performed an analysis of"
+- three or more passive sentences in a row, or six in a section on methods
+- repeated caution, such as "may possibly"
+- sentences that begin alike, "There are" openings, wordy phrases and long paragraphs
+
+Where the shorter wording is certain, one click makes the change. The line at the top, such as "About 21 words in a sentence", opens a bar for every sentence, section by section. Click a bar to go to that sentence.
+
+![Editing flags, with the length of every sentence and the flags about style](flags)
 
 The flags are worked out on your computer and write nothing in the paper.
 
