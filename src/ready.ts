@@ -2,7 +2,7 @@
 import { unfilled } from "./print";
 import { cleanDoi } from "./crossref";
 import { drawsOf, lostDiagrams } from "./diagrams";
-import type { Flag } from "./flags";
+import { STYLE, type Flag } from "./flags";
 import { mentions, stemOf } from "./pictures";
 import type { Note } from "./notes";
 import type { Doc } from "./parse";
@@ -45,7 +45,8 @@ export function checks(f: Facts): Check[] {
   if (blank.length) put("Not filled in", "fix", `${many(blank.length, "gap")} would show in the PDF`, blank);
   if (printed.length) put("Comments that print", "fix", `${many(printed.length, "comment")} would show in the PDF`, printed.map(note));
   const gaps = f.flags.filter((x) => x.rule === "gap" || x.rule === "twice").length;
-  put("Editing flags", gaps ? "fix" : f.flags.length ? "look" : "ok", f.flags.length ? many(f.flags.length, "flag") : "None left", f.flags.length ? [{ say: "Go through them", go: "flags" }] : []);
+  const style = f.flags.filter((x) => STYLE.has(x.rule)).length, rest = f.flags.length - style;
+  put("Editing flags", gaps ? "fix" : f.flags.length ? "look" : "ok", [rest ? many(rest, "flag") : "", style ? `${many(style, "flag")} about style` : ""].filter(Boolean).join(", and ") || "None left", f.flags.length ? [{ say: "Go through them", go: "flags" }] : []);
   if (!f.press) put("PDF", "wait", "Needs the Windows app");
   else if (!f.problems) put("PDF", "wait", "Not made since the last change", [{ say: "Make the PDF", go: "pdf" }]);
   else {

@@ -172,9 +172,9 @@ export function download(bytes: Bytes, name: string) {
 /** Asks for a file to read. Null if none was chosen. */
 export const askFile = (accept: string) => new Promise<File | null>((done) => { const i = document.createElement("input"); i.type = "file"; i.accept = accept; i.onchange = () => done(i.files?.[0] ?? null); i.oncancel = () => done(null); i.click(); });
 /** Saves one file on its own. Returns where it went, or null if the person cancelled. */
-export async function save(bytes: Bytes, name: string, handle: FileHandle | null, as = false): Promise<{ name: string; handle: FileHandle | null; place?: Place } | null> {
+export async function save(bytes: Bytes, name: string, handle: FileHandle | null): Promise<{ name: string; handle: FileHandle | null; place?: Place } | null> {
   if (inApp) { const f = await saveAs(bytes, name, "Save as"); return f && { name: f.root, handle: null, place: f.place }; }
-  let h = as ? null : handle;
+  let h = handle;
   if (!h && pick.showSaveFilePicker) { h = await quiet(() => pick.showSaveFilePicker!({ suggestedName: name, types })); if (!h) return null; }
   if (h) { const w = await h.createWritable(); await w.write(bytes); await w.close(); return { name: h.name, handle: h }; }
   download(bytes, name);

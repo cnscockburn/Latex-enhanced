@@ -2,6 +2,8 @@
 
 Changes (`Ctrl+Shift+G`) shows what is different since the last version you saved, as edited prose. It needs [Git](install.md#install-git).
 
+Click a change to see it in the paper. The bar at the bottom steps through the rest, and "Back to Changes" returns you to where you were.
+
 ![Changes, with the edits since the last version and the versions before it](changes)
 
 ## Save a version

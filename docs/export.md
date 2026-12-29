@@ -8,6 +8,8 @@ Export checks the paper, then saves it.
 
 Export lists what is worth looking at before the paper leaves you: open tasks and suggested edits, words not filled in, comments that would print, LaTeX's problems, missing references and DOIs, spelling, unused pictures and your word limit. For a blind review, it also looks for names that would show.
 
+Click anything in the list to see it in the paper. The bar at the bottom steps through the others of its kind, and "Back to Export" returns you to where you were.
+
 ## PDF
 
 "Save the PDF" makes the pages with your own LaTeX and asks where to put them.

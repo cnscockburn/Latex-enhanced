@@ -5,7 +5,7 @@ import { Decoration, EditorView, type DecorationSet, type ViewUpdate } from "@co
 import { compare } from "./diff";
 import { closePanel, exact, model, notesIn, quietly } from "./editor";
 import { modeOf } from "./mode";
-import { flagKey, flagsIn, RULES, type Flag, type Rule } from "./flags";
+import { flagKey, flagsIn, longFor, reading, RULES, STYLE, type Flag, type Rule } from "./flags";
 import { acceptEdit, addNote, changeNote, quieten, rejectEdit, removeNote, tagName, TAGS, wordsAt, type Note } from "./notes";
 import type { Span } from "./parse";
 import type { Change } from "./plot";
@@ -37,7 +37,7 @@ export class Tasks {
   private box = el("section", "find tasks"); private tabs = el("div", "seg tk-tabs"); private make = el("div", "tk-make"); private chips = el("div", "seg tk-kinds");
   private news = el("p", "f-news"); private list = el("div", "f-list tk-list");
   private tab: Tab = "tasks"; private want = "open"; private byKind = false; private at: number | null = null; private later = 0; private replying = false;
-  private id = ""; private gone = new Set<string>(); /** Kinds of flag turned off for this paper. */ private off = new Set<Rule>(); private guide = false;
+  private id = ""; private gone = new Set<string>(); /** Kinds of flag turned off for this paper. */ private off = new Set<Rule>(); private guide = false; private measure = false;
   private flags: Flag[] = [];
 
   constructor(private view: EditorView, private x: TaskDesk) {
@@ -220,18 +220,34 @@ export class Tasks {
     return this.flags.filter((f) => !this.off.has(f.rule) && !(f.rule === "loose" && f.from <= at && at <= f.to + 1) && !this.gone.has(flagKey(f)) && !mine.some((n) => n.on!.from < f.to && n.on!.to > f.from && (n.kind === "edit" || n.tag === RULES[f.rule].tag)));
   }
   private task(f: Flag) { const at = wordsAt(this.text, this.doc, f.from, f.to); return addNote(this.text, this.doc, f.from, { kind: "todo", tag: RULES[f.rule].tag, text: f.say, on: at }).change; }
+  /** The length of every sentence, section by section, as a row of bars. */
+  private lengths(): HTMLElement[] {
+    const d = this.doc, list = reading(d, seen(this.text, d)), all = list.flatMap((r) => r.lengths.map((l) => l.n)), limit = longFor(all), top = Math.max(limit, ...all);
+    if (all.length < 5) return [];
+    const usual = [...all].sort((a, b) => a - b)[Math.floor(all.length / 2)], box = el("details", "tk-guide f-read", el("summary", "", `About ${usual} words in a sentence`), el("p", "quiet", `Each bar is a sentence, and its height is how many words it has. Those over ${limit} are marked.`), ...list.map((r) => {
+      const name = r.region ? d.regions[r.region].title.replace(/\\[a-zA-Z]+\*?|[{}$]/g, "").trim() : "Title and abstract", go = button("act", () => this.see({ from: r.lengths[0].at, to: r.lengths[0].at }), name), bars = el("div", "f-bars", ...r.lengths.map((l) => { const b = el("i", l.n > limit ? "over" : ""); b.style.height = `${Math.max(6, (100 * l.n) / top)}%`; b.title = many(l.n, "word"); return b; }));
+      go.title = "Go to this section"; go.dataset.k = `l${r.region}`; bars.setAttribute("role", "img"); bars.setAttribute("aria-label", `${many(r.lengths.length, "sentence")}, the longest with ${Math.max(...r.lengths.map((l) => l.n))} words`);
+      // Anywhere above a bar counts, because short ones are hard to hit.
+      bars.onclick = (e) => { const i = [...bars.children].findLastIndex((b) => b.getBoundingClientRect().left <= e.clientX); if (i < 0) return; const a = r.lengths[i].at, end = r.lengths[i + 1]?.at; this.see({ from: a, to: Math.max(a + 1, Math.min(end ?? a + 40, a + 40)) }); };
+      return el("div", "f-sec", el("div", "", go, el("span", "quiet", `about ${r.usual}`)), bars);
+    }));
+    box.open = this.measure; box.ontoggle = () => { this.measure = box.open; };
+    return [box];
+  }
   private drawFlags(all: Flag[]) {
-    const groups = new Map<Rule, Flag[]>(), hidden = this.flags.filter((f) => this.gone.has(flagKey(f))).length, guide = el("details", "tk-guide", el("summary", "", "What the app looks for"), el("p", "quiet", "Untick anything you don’t want flagged in this paper."), ...(Object.keys(RULES) as Rule[]).map((r) => { const c = el("input"); c.type = "checkbox"; c.checked = !this.off.has(r); c.dataset.k = `o${r}`; c.onchange = () => { if (c.checked) this.off.delete(r); else this.off.add(r); this.keep(); this.draw(); }; return el("label", "", c, el("span", "", el("b", "", RULES[r].name), ` ${RULES[r].what}`)); }));
+    const groups = new Map<Rule, Flag[]>(), hidden = this.flags.filter((f) => this.gone.has(flagKey(f))).length, guide = el("details", "tk-guide", el("summary", "", "What the app looks for"), el("p", "quiet", "Untick anything you don’t want flagged in this paper."), ...[...(Object.keys(RULES) as Rule[])].sort((a, b) => Number(STYLE.has(a)) - Number(STYLE.has(b))).map((r) => { const c = el("input"); c.type = "checkbox"; c.checked = !this.off.has(r); c.dataset.k = `o${r}`; c.onchange = () => { if (c.checked) this.off.delete(r); else this.off.add(r); this.keep(); this.draw(); }; return el("label", "", c, el("span", "", el("b", "", RULES[r].name), ` ${RULES[r].what}`)); }));
     guide.open = this.guide; guide.ontoggle = () => { this.guide = guide.open; };
     for (const f of all) groups.set(f.rule, [...(groups.get(f.rule) ?? []), f]);
-    this.list.replaceChildren(...[...groups].map(([r, l]) => {
+    // Mistakes first, then style, with a name over each when there are both.
+    const styled = [...groups.keys()].filter((r) => STYLE.has(r)), first = (r: Rule) => (r === styled[0] ? "Style" : styled.length && r === [...groups.keys()].find((k) => !STYLE.has(k)) ? "To check" : "");
+    this.list.replaceChildren(...this.lengths(), ...[...groups].sort(([a], [b]) => Number(STYLE.has(a)) - Number(STYLE.has(b))).flatMap(([r, l]) => {
       const add = button("act", () => { this.at = null; this.apply(l.map((f) => this.task(f)), `${many(l.length, "task")} added.`); }, l.length > 1 ? "Add all to tasks" : "Add to tasks"); add.dataset.k = `a${r}`; add.setAttribute("aria-label", `${add.textContent}: ${RULES[r].name}`);
-      return el("div", "f-group", el("h3", "", el("span", "f-name", RULES[r].name), add), ...l.map((f) => {
+      const over = first(r); return [...(over ? [el("h2", "f-part", over)] : []), el("div", "f-group", el("h3", "", el("span", "f-name", RULES[r].name), add), ...l.map((f) => {
         const on = this.at === f.from, main = button("tk-main", () => { this.at = on ? null : f.from; if (on) this.light(null); else this.see(f); this.draw(); }, el("span", "tk-text", cut(f.words, 130)), el("span", "tk-small", el("span", "", f.say))), body = el("div", "tk-body", main);
         main.dataset.k = `f${f.rule}${f.from}`; main.setAttribute("aria-expanded", String(on));
         if (on) body.append(el("div", "tk-more", el("div", "tk-do", ...(f.fix !== undefined && modeOf(this.view.state) === "edit" ? [button("act tk-first", () => { this.at = null; this.light(null); this.apply([{ from: f.from, to: f.to, insert: f.fix! }], "Changed."); }, `Change to “${f.fix}”`)] : []), button("act", () => { this.at = null; this.light(null); this.apply([this.task(f)], "Task added."); }, "Add to tasks"), button("act", () => { this.gone.add(flagKey(f)); this.keep(); this.at = null; this.light(null); this.draw(); this.tell("Flag dismissed.", button("act", () => { this.gone.delete(flagKey(f)); this.keep(); this.draw(); this.tell("Flag restored."); }, "Undo")); }, "Dismiss"))));
         return el("div", `tk-row${on ? " on" : ""}`, body);
-      }));
+      }))];
     }), el("p", "quiet tk-none", all.length ? "Flags are worked out on this computer. They aren’t written in the paper unless you add them to your tasks." : "Nothing to flag."), guide,
       ...(hidden ? [el("p", "tk-foot", button("act", () => { this.gone.clear(); this.keep(); this.draw(); }, `Restore ${many(hidden, "dismissed flag")}`))] : []));
   }

@@ -5,7 +5,7 @@ import { readDiagrams, sketches, strays, unclosed } from "../src/diagrams";
 import { compare } from "../src/diff";
 import { packed, toWord } from "../src/docx";
 import { targets } from "../src/elements";
-import { flagsIn } from "../src/flags";
+import { flagsIn, reading } from "../src/flags";
 import { leads } from "../src/gather";
 import { readTable } from "../src/grid";
 import { toMarkdown } from "../src/markdown";
@@ -34,7 +34,7 @@ const read = (s: string) => {
 /** Everything the app works out from a paper, by name. */
 const jobs: [string, (s: string, x: ReturnType<typeof read>) => unknown][] = [
   ["read", (s) => read(s)], ["blocks", (s, x) => lines(blocks(s, x.d))], ["structure", (s, x) => survey(s, x.d, "main.tex", [])], ["words", (s, x) => countWords(s, x.d, 0, s)],
-  ["plan", (s, x) => planOf(s, x.d).flatMap((q) => q.rows.map((r) => setPoint(s, x.d, r, "a } % b")))], ["flags", (s, x) => flagsIn(s, x.d, x.w)], ["names", (s, x) => names(s, x.d)], ["targets", (s, x) => targets(s, x.d)],
+  ["plan", (s, x) => planOf(s, x.d).flatMap((q) => q.rows.map((r) => setPoint(s, x.d, r, "a } % b")))], ["flags", (s, x) => flagsIn(s, x.d, x.w)], ["reading", (_, x) => reading(x.d, x.w)], ["names", (s, x) => names(s, x.d)], ["targets", (s, x) => targets(s, x.d)],
   ["find", (s, x) => search(s, x.d, x.w, { find: "a", case: false, whole: false, code: true })], ["diagrams", (s, x) => [sketches(s, x.d), strays(s, x.d), readDiagrams(s), unclosed(s)]],
   ["notes", (s, x) => [x.n.map((k) => [removeNote(s, k), acceptEdit(s, k)]), addNote(s, x.d, s.length >> 1, { kind: "todo", tag: "", text: "a\n%b", by: "" } as Parameters<typeof addNote>[3])]],
   ["Word", (s, x) => packed(toWord(s, x.d, { pics: new Map(), edits: x.n.filter((k) => k.kind === "edit"), tasks: x.n.filter((k) => k.kind === "todo"), track: true, id: "a", when: new Date(0) }).parts)],

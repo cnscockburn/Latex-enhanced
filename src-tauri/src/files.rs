@@ -100,7 +100,7 @@ pub fn new_home(app: AppHandle) -> Option<String> { home(&app).map(|d| plain(&d)
 /// Asks which folder new papers go in. The page can't read or change what is already there.
 #[tauri::command(async)]
 pub fn choose_home(app: AppHandle, window: WebviewWindow) -> Res<Option<String>> {
-    let ask = app.dialog().file().set_parent(&window).set_title("Choose a folder to keep new papers in");
+    let ask = app.dialog().file().set_parent(&window).set_title("Choose a folder to keep papers in");
     let ask = if let Some(d) = home(&app) { ask.set_directory(d) } else { ask };
     let Some(p) = ask.blocking_pick_folder() else { return Ok(None) };
     let d = p.into_path().map_err(|e| e.to_string())?;
